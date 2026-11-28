@@ -1,4 +1,4 @@
-"""OpenClaw team agents (read-only). Spec: docs/sync-fix-and-openclaw-plan.md section 2.
+"""OpenClaw team agents (read-only).
 
 Inputs, all read-only (never written, no CLI calls, no calls to the gateway HTTP port):
   - team list + identity   ~/.openclaw/openclaw.json: agents.entries, agents.defaults.model ONLY
@@ -158,7 +158,7 @@ def openclaw_agent_info(name: str, gateway: str | None = None, cfg: dict | None 
     last_run, err = _last_run_at(name)
     allow = (entry.get("subagents") or {}).get("allowAgents") if isinstance(entry.get("subagents"), dict) else None
     ident_name = ident.get("name")
-    # Short label: first word of the identity name ("Greg Graffin" -> "Greg"); blank -> agent id.
+    # Short label: first word of the identity name ("Alex Example" -> "Alex"); blank -> agent id.
     first_word = ident_name.split()[0] if isinstance(ident_name, str) and ident_name.split() else None
     return {
         "name": name,

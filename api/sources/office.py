@@ -25,7 +25,7 @@ state_source: "kanban" (rules 3/4), "session" (rule 5), else None.
 desk_index is the profile's position in list_profiles() (sorted by name; "default" included),
 so each agent keeps a fixed seat whatever its state. Profiles beyond DESK_COUNT get None.
 """
-from api.sources import claude_tool, kanban, state
+from api.sources import claude_tool, kanban, state, team
 from api.sources.common import list_profiles, now_utc
 from api.sources.leases import session_leases
 from api.sources.profiles import agent_info
@@ -34,19 +34,10 @@ DESK_COUNT = 4
 STATES = ("working", "reviewing", "idle", "offline", "unknown")
 ACTIVE_WINDOW_MIN = 15  # idle agents active within this many minutes get active_ago_min
 SESSION_ACTIVE_MIN = 10  # live lease + activity within this many minutes => working (no kanban claim needed)
-# Dark-theme --agent-* values from Susi's design spec (mission-control-v2-design-spec.md §tokens).
-# Frontend should prefer its theme-aware CSS tokens; this is the reference value for the 3D scene.
-AGENT_COLORS = {
-    "default": "#A78BFA",         # --agent-hawa
-    "goku_cto": "#38BDF8",     # --agent-goku
-    "kuririn_dev_lead": "#84CC16",  # --agent-kuririn
-    "bulma_uiux": "#F472B6",       # --agent-bulma
-    "bejita_video_editor": "#3B82F6",  # --agent-bejita
-    "beerus_digital_lead": "#FACC15",  # --agent-beerus
-    "picolo_ciso": "#10B981",          # --agent-picolo
-}
+# agent_color = the roster's dark-theme color (config/agents*.json via sources/team.py), or a fallback-palette
+# color for profiles not in the roster. The frontend prefers its theme-aware CSS variables; this is the
+# reference value for API consumers.
 CLAUDE_TOOL_COLOR = "#F97316"     # --agent-claude
-FALLBACK_COLOR = "#9AA0A6"        # unknown/new profile: placeholder until Susi assigns one
 
 
 def _agent_state(info: dict, claims: dict, activity: dict,
@@ -93,8 +84,11 @@ def _agent_state(info: dict, claims: dict, activity: dict,
 def office_state() -> dict:
     now = now_utc()
     claims = kanban.claimed_tasks()  # one read shared by every agent
+    roster = team.load_team()
+    profiles = list_profiles()
+    fallbacks = team.fallback_colors(profiles, roster)
     agents = []
-    for i, name in enumerate(list_profiles()):
+    for i, name in enumerate(profiles):
         info = agent_info(name)
         act = state.latest_activity(name)
         lz = session_leases(name)
@@ -119,7 +113,7 @@ def office_state() -> dict:
             "gateway": info["status"],
             "session_leases": {k: lz[k] for k in ("available", "live_count", "total", "error")},
             "desk_index": desk,
-            "agent_color": AGENT_COLORS.get(name, FALLBACK_COLOR),
+            "agent_color": team.agent_color(name, roster, fallbacks),
         })
     tool = claude_tool.scan_claude_tool()
     return {

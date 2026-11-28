@@ -1,0 +1,119 @@
+{
+  "$comment": "Default (generic) agent roster, committed. To customize: copy to config/agents.local.json (git-ignored) or point MISSION_CONTROL_V2_AGENTS_CONFIG at your own file. Top-level keys in the local file replace the ones here; missing keys fall back to this file. See README 'Customizing the agent roster'.",
+  "agents": [
+    {
+      "id": "default", "displayName": "Coordinator", "shortName": "Coordinator", "role": "Lead Agent / Coordinator",
+      "color": { "dark": "#A78BFA", "light": "#7C5CE0" },
+      "office": { "desk": 0, "seat": "coo" },
+      "avatar": {
+        "rows": [".A.AA.A.", "AAAAAAAA", "HHHHHHHH", "HSSSSSSH", "SSESSESS", "SSSSSSSS", "SSSMMSSS", "SSSSSSSS"],
+        "palette": { "S": "#D4A373", "E": "#1F2937", "M": "#9C6644", "H": "#2B1D14", "A": "#F5C542" }
+      }
+    },
+    {
+      "id": "engineering_lead", "displayName": "Engineering Lead", "shortName": "Eng Lead", "role": "Lead Engineer",
+      "color": { "dark": "#38BDF8", "light": "#0284C7" },
+      "office": { "desk": 1, "seat": "cto" },
+      "avatar": {
+        "rows": ["HHHHHHHH", "HHHHHHHH", "HSSSSSSH", "SSSSSSSS", "SGEGGEGS", "SSSSSSSS", "SSSMMSSS", "SSSSSSSS"],
+        "palette": { "S": "#D4A373", "E": "#1F2937", "M": "#9C6644", "H": "#1A1A1A", "G": "#111827" }
+      }
+    },
+    {
+      "id": "developer", "displayName": "Developer", "shortName": "Developer", "role": "Lead Developer",
+      "color": { "dark": "#84CC16", "light": "#4D7C0F" },
+      "office": { "desk": 2 },
+      "avatar": {
+        "rows": ["AAAAAAAA", "AAAAAAAA", "HSSSSSSH", "SSSSSSSS", "SSESSESS", "SSSSSSSS", "SSSMMSSS", "SSSSSSSS"],
+        "palette": { "S": "#D4A373", "E": "#1F2937", "M": "#9C6644", "H": "#3A2A1E", "A": "#1F2937" }
+      }
+    },
+    {
+      "id": "designer", "displayName": "Designer", "shortName": "Designer", "role": "UI/UX Designer",
+      "color": { "dark": "#F472B6", "light": "#DB2777" },
+      "office": { "desk": 3 },
+      "avatar": {
+        "rows": ["..AAAAA.", "AAAAAAAA", "HHHHHHHH", "HSSSSSSH", "HSESSESH", "HSSSSSSH", "HSSMMSSH", "HSSSSSSH"],
+        "palette": { "S": "#D4A373", "E": "#1F2937", "M": "#9C6644", "H": "#4A2C1F", "A": "#BE185D" }
+      }
+    },
+    {
+      "id": "video_editor", "displayName": "Video Editor", "shortName": "Video Editor", "role": "Video Editor",
+      "color": { "dark": "#3B82F6", "light": "#1D4ED8" },
+      "office": { "desk": 9 },
+      "avatar": {
+        "rows": ["H.H.H.HH", "HHHHHHHH", "HHHSSHHH", "HSSSSSSH", "SBBSSBBS", "SSESSESS", "SSSMMSSS", "SSSSSSSS"],
+        "palette": { "S": "#D4A373", "E": "#1F2937", "M": "#9C6644", "H": "#14141F", "B": "#14141F" }
+      }
+    },
+    {
+      "id": "creative_lead", "displayName": "Creative Lead", "shortName": "Creative", "role": "Digital & Creative Lead",
+      "color": { "dark": "#A855F7", "light": "#7E22CE" },
+      "office": { "desk": 11, "figure": "cat" },
+      "avatar": {
+        "rows": ["P......P", "PI....IP", "PPPPPPPP", "PBBPPBBP", "PPEPPEPP", "PPPPPPPP", "GPPMMPPG", "GPPPPPPG"],
+        "palette": { "P": "#9B7FB8", "I": "#6B4F88", "B": "#2E1B3F", "E": "#FACC15", "M": "#5B3A6E", "G": "#EAB308" }
+      }
+    },
+    {
+      "id": "security", "displayName": "Security Lead", "shortName": "Security", "role": "CISO",
+      "color": { "dark": "#10B981", "light": "#047857" },
+      "office": { "desk": 12 },
+      "avatar": {
+        "rows": ["..WWWW..", ".WWWWWW.", "WWTTTTWW", "PBBGGBBP", ".GEGGEG.", ".GGGGGG.", ".GGMMGG.", "VVGGGGVV"],
+        "palette": { "W": "#F8FAFC", "T": "#CBD5E1", "G": "#4ADE80", "P": "#22C55E", "B": "#14532D", "E": "#111827", "M": "#15803D", "V": "#7E22CE" }
+      }
+    }
+  ],
+  "fallbackPalette": [
+    { "dark": "#2DD4BF", "light": "#0F766E" },
+    { "dark": "#FB923C", "light": "#C2410C" },
+    { "dark": "#F87171", "light": "#B91C1C" },
+    { "dark": "#818CF8", "light": "#4338CA" },
+    { "dark": "#22D3EE", "light": "#0E7490" },
+    { "dark": "#FACC15", "light": "#A16207" },
+    { "dark": "#E879F9", "light": "#A21CAF" },
+    { "dark": "#94A3B8", "light": "#475569" }
+  ],
+  "workflow": {
+    "flows": [
+      { "key": "teknis", "label": "Teknis", "title": "Request Teknis / Aplikasi", "stages": [
+        [{ "agent": null, "desc": "Mengajukan request teknis atau aplikasi" }],
+        [{ "agent": "default", "desc": "Koordinasi & keputusan produk" }],
+        [{ "agent": "engineering_lead", "desc": "Perencanaan teknis & brief" }],
+        [{ "agent": "developer", "desc": "Implementasi kode" }, { "agent": "designer", "desc": "Desain & review visual" }],
+        [{ "agent": "claude_cli", "desc": "Eksekusi kode, build, test" }]
+      ] },
+      { "key": "video", "label": "Video", "title": "Request Video", "stages": [
+        [{ "agent": null, "desc": "Mengajukan request video" }],
+        [{ "agent": "default", "desc": "Koordinasi & keputusan" }],
+        [{ "agent": "creative_lead", "desc": "Konsep konten, riset, brief kreatif" }],
+        [{ "agent": "video_editor", "desc": "Produksi video, editing, render" }],
+        [{ "agent": "claude_cli", "desc": "Render & build" }]
+      ] },
+      { "key": "riset", "label": "Riset", "title": "Riset / Data", "stages": [
+        [{ "agent": null, "desc": "Mengajukan riset atau permintaan data" }],
+        [{ "agent": "default", "desc": "Ditangani langsung atau melalui Engineering Lead" }]
+      ] },
+      { "key": "keamanan", "label": "Keamanan", "title": "Audit & Insiden Keamanan", "stages": [
+        [{ "agent": null, "desc": "Melaporkan insiden atau meminta audit keamanan" }],
+        [{ "agent": "default", "desc": "Koordinasi & eskalasi keputusan" }],
+        [{ "agent": "security", "desc": "Audit risiko, investigasi & kontrol keamanan" }],
+        [{ "agent": "engineering_lead", "desc": "Hardening & perbaikan teknis" }],
+        [{ "agent": "claude_cli", "desc": "Patch kode, verifikasi & test" }]
+      ] }
+    ],
+    "delegation": {
+      "headers": ["Coordinator tidak mengerjakan langsung", "Coordinator mendelegasikan ke tim"],
+      "rows": [
+        ["Menulis kode", "Developer (via Engineering Lead)"],
+        ["Desain UI / review visual", "Designer"],
+        ["Arsitektur & brief teknis", "Engineering Lead"],
+        ["Audit keamanan, risiko & kepatuhan", "Security Lead"],
+        ["Konsep konten, riset & brief kreatif", "Creative Lead"],
+        ["Editing & render video", "Video Editor"],
+        ["Build, test & eksekusi kode", "Claude Code CLI"]
+      ]
+    }
+  }
+}

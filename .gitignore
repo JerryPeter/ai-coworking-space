@@ -8,3 +8,9 @@ __pycache__/
 logs/
 *.tsbuildinfo
 graphify-out/
+# Per-installation agent roster (real profile names, colors, avatars); commit only config/agents.example.json
+config/agents.local.json
+config/*.local.json
+# Private working notes / internal plans (kept on disk, never published)
+docs/internal/
+.local-docs/

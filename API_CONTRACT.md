@@ -3,8 +3,8 @@
 Version 0.1.0 · backend commit `72bfdb6` or later · base URL `http://127.0.0.1:8742`
 (in Vite dev, call the same relative paths from `http://127.0.0.1:5173`; Vite proxies `/api` and `/health`).
 
-Verified live against this host's real Hermes data on 2026-11-15. Every example below is
-trimmed from an actual response unless it says "illustrative".
+Verified live against a real Hermes installation on 2026-11-15. Examples are trimmed from actual
+responses, with profile names and identities replaced by generic ones, unless marked "illustrative".
 
 ## 0. Ground rules for frontend code
 
@@ -19,8 +19,9 @@ trimmed from an actual response unless it says "illustrative".
 - **Timestamps.** `*_iso` fields and `generated_at` are ISO-8601 UTC. Raw `started_at`,
   `last_activity_at`, etc. on sessions are unix epoch seconds (float). Cron times are ISO strings
   with offsets (`+07:00`) exactly as Hermes stored them. Show them in WIB on screen.
-- **Profiles.** There are 4: `kuririn_dev_lead`, `default` (Hawa The Second, data at `~/.hermes`
-  itself), `goku_cto`, `bulma_uiux`. Lists are sorted by profile name. Use `display_name`
+- **Profiles.** One agent per Hermes profile: `default` (data at `~/.hermes` itself) plus every
+  directory under `~/.hermes/profiles/` (examples below use `default`, `developer`,
+  `engineering_lead`, `designer`). Lists are sorted by profile name. Use `display_name`
   for people-facing labels.
 - **State vocabulary** (lowercase everywhere in v2):
   - office/agent state: `working | reviewing | idle | offline | unknown`
@@ -42,7 +43,7 @@ trimmed from an actual response unless it says "illustrative".
 ```ts
 type ISODate = string;          // ISO-8601
 type Epoch = number;            // unix seconds, float
-type ProfileName = string;      // "kuririn_dev_lead" | "default" | "goku_cto" | "bulma_uiux" | ...
+type ProfileName = string;      // "default" | "developer" | "engineering_lead" | "designer" | ...
 type AgentState = "working" | "reviewing" | "idle" | "offline" | "unknown";
 type GatewayStatus = "running" | "stopped" | "unknown";
 type ToolState = "working" | "idle" | "standby" | "offline" | "unknown";
@@ -119,22 +120,23 @@ interface OfficeAgent {
     available: boolean; live_count: number | null; total: number | null; error: string | null;
   };
   desk_index: number | null;                   // 0..3 = fixed seat by profile order; null if > 4 profiles
-  agent_color: string;                         // spec dark-theme --agent-* hex; "#9AA0A6" for unknown profiles
+  agent_color: string;                         // roster dark-theme hex (§12); fallback-palette hex if not in the roster
 }
 ```
 
-Desk order today: 0 `kuririn_dev_lead`, 1 `default` (Hawa), 2 `goku_cto`, 3 `bulma_uiux`.
-`agent_color` is the dark-theme reference value. 2D UI should use the theme-aware CSS tokens
-(`--agent-hawa`, etc.). The 3D scene can use the hex directly, since it always renders dark.
+Desk order example: 0 `default`, 1 `designer`, 2 `developer`, 3 `engineering_lead` (profile-name order).
+`agent_color` is the dark-theme reference value from the agent roster (§12). 2D UI should use the
+theme-aware CSS variables injected from the roster (`--agent-p-<profile>`). The 3D scene can use the hex
+directly, since it always renders dark.
 
 ```json
 {
   "agents": [
     {
-      "name": "kuririn_dev_lead",
-      "display_name": "Bagas Developer Lead yang menjadi leader para developer",
+      "name": "developer",
+      "display_name": "Developer: implementation, tests and bug fixes",
       "state": "idle",
-      "state_reason": "gateway running; no Running/Review task assigned to kuririn_dev_lead among 0 kanban task(s)",
+      "state_reason": "gateway running; no Running/Review task assigned to developer among 0 kanban task(s)",
       "current_task": null,
       "current_task_id": null,
       "last_activity": "receiving stream response",
@@ -142,7 +144,7 @@ Desk order today: 0 `kuririn_dev_lead`, 1 `default` (Hawa), 2 `goku_cto`, 3 `bul
       "active_ago_min": 0,
       "gateway": "running",
       "session_leases": {"available": true, "live_count": 0, "total": 0, "error": null},
-      "desk_index": 0,
+      "desk_index": 2,
       "agent_color": "#84CC16"
     }
   ],
@@ -179,7 +181,7 @@ interface Agent {
 ```json
 {
   "agents": [
-    {"name": "default", "display_name": "Hawa The Second", "description": "Hawa The Second",
+    {"name": "default", "display_name": "Coordinator", "description": "Coordinator",
      "home": "~/.hermes", "status": "running",
      "detail": "gateway pid 14190 alive; /proc starttime matches gateway.lock (8326984)", "gateway_pid": 14190}
   ],
@@ -374,27 +376,27 @@ interface MemoryFile {
   sha256: string | null;
   updated_at: ISODate | null;          // file mtime
   identical_to_default: boolean | null; // byte-identical to default profile's file; null = n/a
-  source: string;                       // e.g. "~/.hermes/profiles/bulma_uiux/memories/MEMORY.md"
+  source: string;                       // e.g. "~/.hermes/profiles/designer/memories/MEMORY.md"
 }
 ```
 Entries in MEMORY.md are separated by a line containing only `§` (split client-side, per the design spec).
-Today's state:
+Example states:
 
 | profile | MEMORY.md | USER.md |
 |---|---|---|
 | default | exists (1297 B) | exists (205 B) |
-| goku_cto | exists, own content | missing |
-| bulma_uiux | exists, `identical_to_default: true` | exists, `identical_to_default: true` |
-| kuririn_dev_lead | missing | missing |
+| engineering_lead | exists, own content | missing |
+| designer | exists, `identical_to_default: true` | exists, `identical_to_default: true` |
+| developer | missing | missing |
 
 ```json
-{"profile": "kuririn_dev_lead",
+{"profile": "developer",
  "memory": {"exists": false, "content": null, "error": null, "size_bytes": null, "sha256": null,
             "updated_at": null, "identical_to_default": null,
-            "source": "~/.hermes/profiles/kuririn_dev_lead/memories/MEMORY.md"},
+            "source": "~/.hermes/profiles/developer/memories/MEMORY.md"},
  "user":   {"exists": false, "content": null, "error": null, "size_bytes": null, "sha256": null,
             "updated_at": null, "identical_to_default": null,
-            "source": "~/.hermes/profiles/kuririn_dev_lead/memories/USER.md"}}
+            "source": "~/.hermes/profiles/developer/memories/USER.md"}}
 ```
 
 ---
@@ -419,17 +421,17 @@ interface Skill {
 }
 ```
 ```json
-{"profile": "goku_cto",
+{"profile": "engineering_lead",
  "skills": [{"dir": "apple/apple-notes", "folder": "apple-notes", "category": "apple",
              "name": "apple-notes", "description": "Manage Apple Notes via memo CLI: create, search, edit."}],
- "count": 44, "skills_dir_present": true, "definition": "...", "source": "~/.hermes/profiles/goku_cto/skills/"}
+ "count": 44, "skills_dir_present": true, "definition": "...", "source": "~/.hermes/profiles/engineering_lead/skills/"}
 ```
 
 ---
 
 ## 11b. `GET /api/openclaw/agents`, `GET /api/openclaw/agents/{name}`
 
-Auth: yes. Read-only OpenClaw team (plan `docs/sync-fix-and-openclaw-plan.md` section 2).
+Auth: yes. Read-only OpenClaw team.
 Sources: `~/.openclaw/openclaw.json` (`agents.entries` + `agents.defaults.model` only),
 `~/.openclaw/state/openclaw.sqlite` (`state_leases` gateway-owner pid/startedAt/expires_at,
 `audit_events` agent_run occurred_at), `~/.openclaw/agents/<id>/agent/openclaw-agent.sqlite`
@@ -459,7 +461,52 @@ interface OpenClawAgent {
 ```
 `/agents/{name}` returns `{ agent: OpenClawAgent, source }`.
 
-## 12. Not in the API yet (gaps vs. Susi's design spec)
+## 12. `GET /api/team`
+
+Auth: yes. Agent roster *presentation* config: display names, roles, colors, pixel avatars, 3D-office
+desk/seat/figure and the Workflow diagram. Not Hermes data: the roster is read from project files
+(only `fallbacks` uses Hermes profile *names*, via the same read-only listing as `/api/agents`), in this order:
+
+1. `$MISSION_CONTROL_V2_AGENTS_CONFIG` (path to a JSON file)
+2. `config/agents.local.json` (per installation, git-ignored)
+3. `config/agents.example.json` (committed generic roster)
+
+An override replaces the example per top-level key (`agents`, `fallbackPalette`, `workflow`); missing
+keys keep the example's value. Invalid entries are dropped and listed in `warnings` (never a 5xx); an
+unreadable override falls back to the example (`source: "example"` + a warning).
+
+```ts
+interface TeamResponse {
+  source: "env" | "local" | "example";
+  file: string;                        // file name only (no absolute path)
+  agents: {
+    id: ProfileName;
+    displayName: string; shortName: string; role: string;   // role "Not Available" if unset
+    color: { dark: string; light: string } | null;          // "#RRGGBB"; null -> fallback palette
+    avatar: { rows: string[8]; palette: Record<string, string> } | null;  // 8x8, "." = empty
+    office: { desk?: number /* 0..12 */; seat?: "coo" | "cto"; figure?: "cat" };
+  }[];
+  fallbackPalette: { dark: string; light: string }[];      // for profiles not in `agents`
+  workflow: {
+    flows: { key: string; label: string; title: string;
+             stages: { agent: ProfileName | "claude_cli" | null /* null = user */; desc: string }[][] }[];
+    delegation: { headers: [string, string] | null; rows: [string, string][] };
+  };
+  warnings: string[];
+  fallbacks: Record<ProfileName, { dark: string; light: string }>;  // existing profiles not in `agents`
+  source_note: string;
+}
+```
+
+Profiles missing from `agents` are still shown everywhere (they come from `/api/agents` and
+`/api/office/state`): name = profile name, generic avatar, color = `fallbacks[profile]`. The server
+assigns those deterministically: profiles in sorted order, each starting at
+`fallbackPalette[fnv1a(profile) % n]` and probing forward to a color not yet used by the roster or
+an earlier fallback (reused only once the palette is exhausted). `fnv1a` = 32-bit FNV-1a over UTF-16
+code units, the same function in `api/sources/team.py` and `src/theme/agents.ts` (the frontend uses
+the plain hash for a profile that appears before the next `/api/team` load).
+
+## 13. Not in the API yet (gaps vs. the design spec)
 
 These are honest gaps. Show "Not available" in the UI until a backend endpoint exists.
 

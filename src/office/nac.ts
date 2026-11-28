@@ -16,8 +16,7 @@
 //     badminton 2 (rally + kok bebas), kolam 4 (2 berenang + 2 duduk di pinggir deck)
 // Paths are short straight lanes inside open floor area (no wall crossings); walkers pace slowly and pause at the ends.
 // Sports NAC are built/animated separately below (court/net/hoop/pool props already exist in townhall.ts; this
-// file only adds the people + their held/free props - see Goku brief 2026-11-23 sports-nac_bulma-spec + CTO
-// corrections). Each zone's update() runs off its own LOCAL clock that advances only while dt > 0 (never the
+// file only adds the people + their held/free props - per the sports-NAC brief + design spec of 2026-11-23). Each zone's update() runs off its own LOCAL clock that advances only while dt > 0 (never the
 // global t), so prefers-reduced-motion (dt=0) freezes rallies/jumps cleanly instead of jumping ahead on resume.
 import * as THREE from "three";
 import { FT, wx, wz, type TownHall } from "./townhall";
@@ -174,7 +173,7 @@ export function createNACs(th: TownHall): NacCrowd {
     nacs.push({ ...r, toB: true, pause: 0, speed: 0, ph: 0.4, baseRot: FACE.W, seated: true });
   }
 
-  /* ================= Sports NAC (Task 1, Goku brief 2026-11-23) =================
+  /* ================= Sports NAC (Task 1, sports-NAC brief 2026-11-23) =================
      12 new NAC in the existing outdoor sports area (townhall.ts "===== sports area ====="):
      tenis 2, basket 4, badminton 2, kolam 4 (2 berenang + 2 duduk). Built/animated independently
      of the generic SPECS/step() walkers above (zero risk of regressing the other 34 + receptionist):
@@ -182,7 +181,7 @@ export function createNACs(th: TownHall): NacCrowd {
      caller passes dt > 0 - never reads the global t - so freezing for reduced motion (dt=0, see the
      returned update() below) truly freezes mid-rally/mid-jump instead of jumping ahead on resume.
      No `new THREE.Vector3()`/`Vector2()` (or any other allocation) happens inside any update() path. */
-  const SPORT_LIGHT = ["#a3a3a3", "#adadad"]; // Bulma spec 2: brighter grey variant, sports-only
+  const SPORT_LIGHT = ["#a3a3a3", "#adadad"]; // design spec 2: brighter grey variant, sports-only
   const ACCENT_RACKET = "#5c6670", ACCENT_BASKET = "#7a4b3a"; // dim accent headbands, no names/labels
   const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
   const ease = (p: number) => (p < 0.5 ? 2 * p * p : 1 - 2 * (1 - p) * (1 - p));
@@ -309,7 +308,7 @@ export function createNACs(th: TownHall): NacCrowd {
           const bx = q <= 0.5 ? lerp(handX, hoopX, q / 0.5) : lerp(hoopX, handX, (q - 0.5) / 0.5);
           const bz = q <= 0.5 ? lerp(handZ, hoopZ, q / 0.5) : lerp(hoopZ, handZ, (q - 0.5) / 0.5);
           ball.position.set(bx, HAND_H + (hoopY + 0.3 - HAND_H) * jump4, bz);
-        } else { // normal dribble: bola memantul tangan<->lantai, |sin| (Bulma spec 4)
+        } else { // normal dribble: bola memantul tangan<->lantai, |sin| (design spec 4)
           handler.body.position.y = 0; handler.armR.rotation.x = -0.3;
           const bounce = Math.abs(Math.sin(clock * 3));
           ball.position.set(handX, groundY + (HAND_H - groundY) * bounce, handZ);

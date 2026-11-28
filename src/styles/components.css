@@ -648,7 +648,7 @@ table.simple td { padding: 8px; border-bottom: 1px solid var(--border-subtle); }
 .o3d-name > .truncate { min-width: 0; }
 .o3d-fw { flex: none; font-size: 10px; font-weight: 700; line-height: 14px; padding: 1px 5px; border-radius: 4px; }
 
-/* Workflow (t_b9f7d656, t_5115c601): animated node diagram, design spec by Bulma.
+/* Workflow (t_b9f7d656, t_5115c601): animated node diagram (team design spec).
    Each node sets --wf-c / --wf-c-subtle to its agent color vars; arrows are an SVG overlay per stage gap. */
 .wf-title { margin: 0; font-size: var(--text-2xl); line-height: var(--lh-2xl); font-weight: 700; }
 .wf-card { padding: var(--space-4); }

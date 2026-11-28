@@ -75,19 +75,62 @@ A typical team might look like this (names are only examples; use whatever profi
 | Example profile | Role |
 |-----------------|------|
 | `default` | Coordinator: receives requests and delegates |
-| `engineering-lead` | Architecture, technical planning, reviews |
+| `engineering_lead` | Architecture, technical planning, reviews |
 | `developer` | Implementation, tests, bug fixes |
 | `designer` | UI/UX design and visual review |
-| `video-editor` | Editing and rendering |
+| `video_editor` | Editing and rendering |
+| `creative_lead` | Content concepts and creative briefs |
 | `security` | Risk audits and security controls |
 
 Status is never guessed. An agent is "running" only when its `gateway.lock` points to a live
 process with a matching start time; "working" / "reviewing" come from claimed Kanban tasks.
 Anything that cannot be verified is shown as "unknown".
 
-> Note: agent colors, pixel avatars, desk positions and the Workflow diagram are defined in
-> `src/theme/agents.ts` and `src/views/Workflow.tsx`. Edit those files to match your own
-> profile names. Profiles that are not listed there still appear, with a neutral style.
+## Customizing the agent roster
+
+How agents *look* (display name, role, color, pixel avatar, 3D-office desk, Workflow diagram) is
+configuration, separate from Hermes data. The backend serves it at `GET /api/team` and picks the
+first file that exists:
+
+1. `$MISSION_CONTROL_V2_AGENTS_CONFIG` (any path, set in `.env`)
+2. `config/agents.local.json` (git-ignored, for your own installation)
+3. `config/agents.example.json` (the committed generic roster above)
+
+To use your own names and colors:
+
+```bash
+cp config/agents.example.json config/agents.local.json
+# edit config/agents.local.json, then reload the browser (no rebuild or restart needed)
+```
+
+Each entry in `agents` maps one Hermes profile name (`id`) to its look:
+
+```jsonc
+{
+  "id": "engineering_lead",            // Hermes profile name ("default" = ~/.hermes itself)
+  "displayName": "Engineering Lead",   // cards, drawers
+  "shortName": "Eng Lead",             // compact places (Workflow nodes)
+  "role": "Lead Engineer",
+  "color": { "dark": "#38BDF8", "light": "#0284C7" },   // #RRGGBB for dark and light theme
+  "office": { "desk": 1, "seat": "cto" },               // see below
+  "avatar": { "rows": ["8 chars x 8 rows, '.' = empty"], "palette": { "H": "#1A1A1A" } }
+}
+```
+
+- `office.desk`: Lantai 1 desk 0-12. Desks 4 (Claude CLI), 5-8 (OpenClaw) and 10 (OpenCode) are
+  reserved. Without a desk, an agent takes the first free one.
+- `office.seat`: `"coo"` or `"cto"` gives the agent a private Lantai 2 room while it is working
+  (one agent per seat). `office.figure: "cat"` swaps the voxel person for a cat-eared figure.
+- `avatar`: optional 8x8 pixel map; without it a generic face in the agent's color is drawn.
+- `workflow.flows`: the Workflow tabs. Each flow is a list of stages, each stage a list of
+  `{ "agent": "<profile>" | "claude_cli" | null, "desc": "..." }` nodes (`null` = the user).
+  Every node links to every node of the next stage. `workflow.delegation` fills the "Delegasi" table under the diagram.
+- `fallbackPalette`: colors for profiles that are not listed.
+
+Top-level keys you leave out (`agents`, `fallbackPalette`, `workflow`) are taken from the
+example file. Invalid values are skipped and reported in the `warnings` field of `/api/team`
+(and in the browser console). Profiles that are not listed still appear everywhere, using the
+profile name, a color from `fallbackPalette` and a generic avatar.
 
 ## Architecture
 
@@ -107,6 +150,8 @@ Browser ──► 127.0.0.1:8742 ──► FastAPI (api/)
 - **Frontend:** Vite + React + TypeScript in `src/`. Views live in `src/views/`, the Three.js
   office in `src/office/` (lazy-loaded). Hash routes (`/#/agents`, `/#/office`, ...) are used
   because the static mount has no SPA fallback.
+- **Agent roster:** `config/agents.example.json` (+ your git-ignored `config/agents.local.json`),
+  served by `GET /api/team`; see [Customizing the agent roster](#customizing-the-agent-roster).
 - **One port in production:** port 8742 serves `/health`, `/api/*` and the built frontend.
 - **Local only:** the server binds to `127.0.0.1`; the config refuses any other host.
 - **Auth:** every `/api/*` route requires `Authorization: Bearer <token>`. The browser asks for

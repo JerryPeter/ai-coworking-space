@@ -7,6 +7,7 @@ import { TokenForm } from "./components/layout/TokenForm";
 import { Skeleton } from "./components/ui/States";
 import { useRoute } from "./lib/router";
 import { useSubtitleValue } from "./lib/subtitle";
+import { useTeamConfig } from "./theme/useTeamConfig";
 import Activity from "./views/Activity";
 import Agents from "./views/Agents";
 import Calendar from "./views/Calendar";
@@ -27,8 +28,13 @@ export default function App() {
   // Remember whether we ever had a token, so a 401 can explain why the form reappeared.
   const [hadToken, setHadToken] = useState(!!token);
   useEffect(() => { if (token) setHadToken(true); }, [token]);
+  const teamReady = useTeamConfig(token);
 
   if (!token) return <TokenForm expired={hadToken} />;
+  // Roster (names/colors/avatars/desks/Workflow) must be applied before any view reads identity().
+  if (!teamReady) {
+    return <AppShell subtitle={subtitle}><div style={{ padding: 24 }}><Skeleton h={480} r={12} /></div></AppShell>;
+  }
 
   return (
     <AppShell subtitle={subtitle}>

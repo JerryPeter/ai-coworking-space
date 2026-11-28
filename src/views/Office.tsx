@@ -161,7 +161,7 @@ export default function Office() {
       [...data.agents].sort((a, b) => rosterIndex(a.name) - rosterIndex(b.name)).forEach((a) => {
         const ident = identity(a.name);
         s.setAgentState(a.name, officeStatus(a.state), a.display_name || ident.displayName, hermesTask(a), {
-          role: known(ident.role), color: ident.hex, desk: ident.desk,
+          role: known(ident.role), color: ident.hex, desk: ident.desk, seat: ident.seat, figure: ident.figure,
           lastActive: a.last_activity_at, reason: a.state_reason,
         });
         ids.push(a.name);

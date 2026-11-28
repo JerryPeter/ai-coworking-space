@@ -1,5 +1,5 @@
 // Agents roster (spec 6.2): Hermes → tool card → OpenClaw; each group sorted by status, then name (t_f8e0064a).
-// No filter UI: every agent is always listed (filters removed on request from Hawa).
+// No filter UI: every agent is always listed (filters removed on request).
 import type { ReactNode } from "react";
 import { endpoints, refetch, useApi } from "../api/client";
 import type { OpenClawAgent } from "../api/types";

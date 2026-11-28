@@ -55,7 +55,7 @@ export interface TownHall {
   deskScreens: THREE.MeshLambertMaterial[];
   /** Ruang CTO (Lantai 2) desk: own screen material, desk lamp, and one PointLight (intensity 0 = off). Not part of deskScreens. */
   ctoDesk: { screen: THREE.MeshLambertMaterial; lamp: THREE.Group; light: THREE.PointLight };
-  /** Ruang COO (Lantai 2) desk = Hawa's seat: same structure as ctoDesk (intensity 0 = off). Not part of deskScreens. */
+  /** Ruang COO (Lantai 2) desk = seat "coo" (team config office.seat): same structure as ctoDesk (intensity 0 = off). Not part of deskScreens. */
   cooDesk: { screen: THREE.MeshLambertMaterial; lamp: THREE.Group; light: THREE.PointLight };
   cornerLamps: THREE.PointLight[];
   labels: THLabel[];
@@ -1039,7 +1039,7 @@ export function createTownHall(scene: THREE.Scene, shadowSize = 4096): TownHall 
     put(g, Workstation(false, ctoScreen), 1566, 405, 180);
     cooScreen = new THREE.MeshLambertMaterial({ color: "#1d2733", emissive: "#000000", emissiveIntensity: 0.9 });
     put(g, Workstation(false, cooScreen), 1725, 405, 180); put(g, Plant(0.8), 1505, 320); put(g, Plant(0.8), 1790, 320);
-    // ^ Ruang COO desk (1725, 405) = Hawa's working seat (OfficeScene3D SEATS.default)
+    // ^ Ruang COO desk (1725, 405) = working seat "coo" (OfficeScene3D SEATS.coo)
     // Ruang CTO desk lamp + its single PointLight (off by default; OfficeScene3D ctoFX drives intensity only)
     ctoLampGroup = G();
     bx(ctoLampGroup, 0.08, 0.18, 0.08, "#c9a46a", 0, 0, 0);       // lamp body/stem

@@ -1,0 +1,240 @@
+"""Agent roster / team configuration (names, roles, colors, avatars, 3D-office desks, Workflow diagram).
+
+Read-only. The roster is presentation config that lives in the project; the only ~/.hermes input is
+the list of profile names (passed in by callers) used to pick fallback colors.
+
+Resolution order (first match wins):
+  1. $MISSION_CONTROL_V2_AGENTS_CONFIG  - explicit path to a JSON file
+  2. config/agents.local.json            - per-installation override (git-ignored)
+  3. config/agents.example.json          - the committed, generic default roster
+
+The override is merged onto the example per top-level key ("agents", "fallbackPalette", "workflow"):
+a key present in the override replaces the example's value; a missing key keeps the example's.
+Every value is validated and normalized here, because the frontend injects colors into CSS and
+renders the strings: invalid entries are dropped and reported in `warnings` (never a 500).
+Profiles that are not in the roster still appear in the UI with an automatic fallback identity
+(name = profile name, color from `fallbackPalette`: fallback_colors() starts at fallback_index() and
+skips colors already in use, so unknown profiles don't share a color while the palette allows).
+"""
+import json
+import re
+from pathlib import Path
+
+from api import config
+
+EXAMPLE_PATH: Path = config.PROJECT_ROOT / "config" / "agents.example.json"
+LOCAL_PATH: Path = config.PROJECT_ROOT / "config" / "agents.local.json"
+
+SEATS = ("coo", "cto")          # Lantai 2 private rooms with a workstation (src/office/OfficeScene3D.ts SEATS)
+FIGURES = ("cat",)              # special 3D figures (src/office/OfficeScene3D.ts buildAgent)
+DESK_MAX = 12                   # 13 tracked desks, 0..12; 4 = Claude CLI, 5..8 = OpenClaw, 10 = OpenCode (reserved)
+TOOL_IDS = ("claude_cli",)      # non-profile ids a Workflow node may reference
+DEFAULT_PALETTE = [{"dark": "#94A3B8", "light": "#475569"}]
+
+_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+_HEX = re.compile(r"^#[0-9A-Fa-f]{6}$")
+_cache: dict = {}
+
+
+def _text(v, limit: int = 120) -> str | None:
+    return v.strip()[:limit] if isinstance(v, str) and v.strip() else None
+
+
+def _color(v) -> dict | None:
+    if isinstance(v, dict) and all(isinstance(v.get(k), str) and _HEX.match(v[k]) for k in ("dark", "light")):
+        return {"dark": v["dark"].upper(), "light": v["light"].upper()}
+    return None
+
+
+def _avatar(v) -> dict | None:
+    if not isinstance(v, dict):
+        return None
+    rows, pal = v.get("rows"), v.get("palette")
+    if not (isinstance(rows, list) and len(rows) == 8 and all(isinstance(r, str) and len(r) == 8 for r in rows)):
+        return None
+    if not isinstance(pal, dict):
+        return None
+    palette = {k: c.upper() for k, c in pal.items() if isinstance(k, str) and len(k) == 1 and k != "."
+               and isinstance(c, str) and _HEX.match(c)}
+    return {"rows": rows, "palette": palette}
+
+
+def _agent(raw, i: int, warnings: list) -> dict | None:
+    if not isinstance(raw, dict) or not isinstance(raw.get("id"), str) or not _ID.match(raw["id"]):
+        warnings.append(f"agents[{i}]: missing or invalid id, entry ignored")
+        return None
+    aid = raw["id"]
+    name = _text(raw.get("displayName")) or aid
+    out = {
+        "id": aid,
+        "displayName": name,
+        "shortName": _text(raw.get("shortName"), 40) or name,
+        "role": _text(raw.get("role")) or "Not Available",
+        "color": _color(raw.get("color")),
+        "avatar": _avatar(raw.get("avatar")),
+        "office": {},
+    }
+    if raw.get("color") is not None and out["color"] is None:
+        warnings.append(f"agents[{i}] ({aid}): color must be {{dark, light}} as #RRGGBB, using fallback palette")
+    if raw.get("avatar") is not None and out["avatar"] is None:
+        warnings.append(f"agents[{i}] ({aid}): avatar must have 8 rows of 8 chars + palette, using default avatar")
+    office = raw.get("office")
+    office = office if isinstance(office, dict) else {}
+    desk = office.get("desk")
+    if isinstance(desk, int) and not isinstance(desk, bool) and 0 <= desk <= DESK_MAX:
+        out["office"]["desk"] = desk
+    elif desk is not None:
+        warnings.append(f"agents[{i}] ({aid}): office.desk must be 0..{DESK_MAX}, first free desk is used")
+    for key, allowed in (("seat", SEATS), ("figure", FIGURES)):
+        val = office.get(key)
+        if val in allowed:
+            out["office"][key] = val
+        elif val is not None:
+            warnings.append(f"agents[{i}] ({aid}): office.{key} must be one of {list(allowed)}, ignored")
+    return out
+
+
+def _workflow(raw, warnings: list) -> dict:
+    out = {"flows": [], "delegation": {"headers": None, "rows": []}}
+    if not isinstance(raw, dict):
+        if raw is not None:
+            warnings.append("workflow must be an object, ignored")
+        return out
+    for fi, f in enumerate(raw.get("flows") or []):
+        if not isinstance(f, dict) or not _text(f.get("key"), 40) or not isinstance(f.get("stages"), list):
+            warnings.append(f"workflow.flows[{fi}]: needs key and stages, flow ignored")
+            continue
+        stages = []
+        for stage in f["stages"]:
+            nodes = [{"agent": n.get("agent") if isinstance(n.get("agent"), str) and _ID.match(n["agent"]) else None,
+                      "desc": _text(n.get("desc"), 200) or ""}
+                     for n in (stage if isinstance(stage, list) else []) if isinstance(n, dict)]
+            if nodes:
+                stages.append(nodes)
+        key = _text(f["key"], 40)
+        out["flows"].append({"key": key, "label": _text(f.get("label"), 40) or key,
+                             "title": _text(f.get("title")) or key, "stages": stages})
+    d = raw.get("delegation")
+    if isinstance(d, dict):
+        h = d.get("headers")
+        if isinstance(h, list) and len(h) == 2 and all(_text(x) for x in h):
+            out["delegation"]["headers"] = [_text(x) for x in h]
+        out["delegation"]["rows"] = [[_text(r[0], 200), _text(r[1], 200)] for r in d.get("rows") or []
+                                     if isinstance(r, list) and len(r) == 2 and _text(r[0]) and _text(r[1])]
+    return out
+
+
+def _read(path: Path) -> tuple[dict | None, str | None]:
+    try:
+        st = path.stat()
+        key = (str(path), st.st_mtime_ns, st.st_size)
+        if key not in _cache:
+            if len(_cache) > 8:
+                _cache.clear()
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                return None, f"{path.name}: top level must be a JSON object"
+            _cache[key] = data
+        return _cache[key], None
+    except FileNotFoundError:
+        return None, f"{path.name}: not found"
+    except (OSError, ValueError) as e:
+        return None, f"{path.name}: unreadable ({type(e).__name__}: {e})"
+
+
+def _override_path() -> tuple[str, Path | None]:
+    env = config.AGENTS_CONFIG_PATH
+    if env is not None:
+        return "env", env
+    if LOCAL_PATH.is_file():
+        return "local", LOCAL_PATH
+    return "example", None
+
+
+def load_team() -> dict:
+    """Normalized team config + where it came from. Never raises for bad user config."""
+    warnings: list[str] = []
+    base, err = _read(EXAMPLE_PATH)
+    if base is None:
+        warnings.append(err or "example roster unreadable")
+        base = {}
+    source, path = _override_path()
+    merged = dict(base)
+    if path is not None:
+        over, err = _read(path)
+        if over is None:
+            warnings.append(f"override ignored, using the example roster: {err}")
+            source = "example"
+        else:
+            merged.update({k: v for k, v in over.items() if k in ("agents", "fallbackPalette", "workflow")})
+
+    agents, seen, seats = [], set(), set()
+    for i, raw in enumerate(merged.get("agents") or []):
+        a = _agent(raw, i, warnings)
+        if a is None:
+            continue
+        if a["id"] in seen:
+            warnings.append(f"agents[{i}]: duplicate id {a['id']!r}, entry ignored")
+            continue
+        seat = a["office"].get("seat")
+        if seat in seats:
+            warnings.append(f"agents[{i}] ({a['id']}): seat {seat!r} already taken, ignored")
+            a["office"].pop("seat")
+        elif seat:
+            seats.add(seat)
+        seen.add(a["id"])
+        agents.append(a)
+    palette = [c for c in (_color(c) for c in merged.get("fallbackPalette") or []) if c] or DEFAULT_PALETTE
+    return {
+        "source": source,               # "env" | "local" | "example"
+        "file": path.name if path is not None and source != "example" else EXAMPLE_PATH.name,
+        "agents": agents,
+        "fallbackPalette": palette,
+        "workflow": _workflow(merged.get("workflow"), warnings),
+        "warnings": warnings,
+    }
+
+
+def fallback_index(profile: str, n: int) -> int:
+    """FNV-1a 32-bit hash of the profile name mod n; src/theme/agents.ts uses the same function."""
+    h = 2166136261
+    raw = profile.encode("utf-16-le")  # JS charCodeAt() = UTF-16 code units
+    for i in range(0, len(raw), 2):
+        h = ((h ^ int.from_bytes(raw[i:i + 2], "little")) * 16777619) & 0xFFFFFFFF
+    return h % n if n else 0
+
+
+def agent_colors(team: dict | None = None) -> tuple[dict, list]:
+    """(profile -> dark hex for configured agents, fallback palette dark hexes)."""
+    team = team or load_team()
+    return ({a["id"]: a["color"]["dark"] for a in team["agents"] if a["color"]},
+            [c["dark"] for c in team["fallbackPalette"]])
+
+
+def fallback_colors(profiles: list[str], team: dict | None = None) -> dict:
+    """Colors for profiles that are not in the roster, avoiding duplicates where the palette allows.
+
+    Deterministic: profiles are visited in sorted order; each starts at fallback_index() and probes
+    forward to the first palette color not yet used by a roster agent or an earlier fallback.
+    When the palette is exhausted the hashed color is reused."""
+    team = team or load_team()
+    palette = team["fallbackPalette"]
+    known = {a["id"] for a in team["agents"]}
+    used = {a["color"]["dark"] for a in team["agents"] if a["color"]}
+    out = {}
+    for name in sorted(p for p in set(profiles) if p not in known):
+        start = fallback_index(name, len(palette))
+        pick = next((palette[(start + k) % len(palette)] for k in range(len(palette))
+                     if palette[(start + k) % len(palette)]["dark"] not in used), palette[start])
+        used.add(pick["dark"])
+        out[name] = pick
+    return out
+
+
+def agent_color(profile: str, team: dict | None = None, fallbacks: dict | None = None) -> str:
+    known, palette = agent_colors(team)
+    if profile in known:
+        return known[profile]
+    if fallbacks and profile in fallbacks:
+        return fallbacks[profile]["dark"]
+    return palette[fallback_index(profile, len(palette))]

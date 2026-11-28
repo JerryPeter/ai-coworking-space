@@ -28,5 +28,10 @@ HERMES_HOME: Path = Path(os.getenv("MISSION_CONTROL_V2_HERMES_ROOT", str(Path.ho
 # are ever read from it (see api/sources/openclaw.py).
 OPENCLAW_HOME: Path = Path(os.getenv("MISSION_CONTROL_V2_OPENCLAW_ROOT", str(Path.home() / ".openclaw")))
 
+# Optional agent roster file (names, colors, avatars, desks, Workflow). Unset -> config/agents.local.json
+# if present, else the generic config/agents.example.json. See api/sources/team.py.
+_agents_cfg = os.getenv("MISSION_CONTROL_V2_AGENTS_CONFIG", "").strip()
+AGENTS_CONFIG_PATH: Path | None = Path(_agents_cfg).expanduser() if _agents_cfg else None
+
 # Production frontend (Vite build output). Served at / only if it exists.
 FRONTEND_DIST: Path = PROJECT_ROOT / "dist"

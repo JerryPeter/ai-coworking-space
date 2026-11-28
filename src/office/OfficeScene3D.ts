@@ -4,7 +4,7 @@
 // What this class owns (the integration layer, unchanged in behaviour):
 // - Agents only change when Office.tsx pushes real /api/office/state + /api/openclaw/agents data in through
 //   setAgentState()/setRobotState(). No simulation. State → room:
-//     working → own desk in Lantai 1 "Ruang Kerja" (typing; Hawa → Ruang COO, L2)   reviewing (meeting) → Lantai 1 Ruang Meeting Utama
+//     working → own desk in Lantai 1 "Ruang Kerja" (typing; seat holders → their L2 room)   reviewing (meeting) → Lantai 1 Ruang Meeting Utama
 //     idle    → Lantai 2 Perpustakaan & Lounge / Coffee Corner   break (OpenClaw recent run) → Lantai 3 Ruang Game / Tempat Istirahat
 //     waiting → Lantai 1 Lobby                                   offline → dimmed at own desk    unknown → own desk with "?"
 //   Agents walk there along a waypoint graph per floor and take the stairs between floors.
@@ -67,6 +67,10 @@ export interface AgentMeta {
   color?: string;
   /** Preferred desk index (0..12). Falls back to the first free desk. */
   desk?: number;
+  /** Personal Lantai 2 seat used while working (a SEATS key: "coo" or "cto"). */
+  seat?: string;
+  /** Special 3D figure instead of the default voxel person ("cat" = cat-eared figure with a tail). */
+  figure?: string;
   /** ISO timestamp of the agent's last real activity, shown as "Aktivitas". */
   lastActive?: string | null;
   /** Why the API reports this state (shown as "Alasan"). */
@@ -101,7 +105,7 @@ interface Sprite2D { c: HTMLCanvasElement; tex: THREE.CanvasTexture; sp: THREE.S
 interface Tag { obj: CSS2DObject; el: HTMLElement; dot: HTMLElement; name: HTMLElement }
 interface Waypoint { x: number; z: number; y: number; node?: string; switchTo?: FloorNo; yAfter?: number; spot?: Spot }
 
-interface AgentData { id: string; name: string; role: string; status: AgentStatus; task: string; color: string; lastActive: string | null; reason: string }
+interface AgentData { id: string; name: string; role: string; status: AgentStatus; task: string; color: string; lastActive: string | null; reason: string; seat?: string; figure?: string }
 interface Agent3D {
   data: AgentData; group: THREE.Group; body: THREE.Group; lightMat: THREE.MeshBasicMaterial; shirt: THREE.MeshLambertMaterial;
   legL: THREE.Group; legR: THREE.Group; armL: THREE.Group; armR: THREE.Group;
@@ -198,19 +202,20 @@ const HOME_CAM = new THREE.Vector3(-34, 40, 50), HOME_TGT = new THREE.Vector3(0,
 /** Stairwell (floor-plan px): x centre, bottom step edge, top step edge. Same footprint on Lantai 1 and 2. */
 const STAIR = { x: 1303, bottom: 1240, top: 1068 };
 
-/** Personal work seats, keyed by profile id: where an agent sits while `working` instead of its Lantai 1 desk.
+/** Personal work seats, keyed by seat name: where an agent whose team config sets `office.seat` sits while
+ *  `working` instead of its Lantai 1 desk (see config/agents.example.json). One agent per seat.
  *  px/py/rot = the workstation as placed in townhall.ts (chair 0.62 m behind it); node = Lantai 2 walk-graph node. */
 const SEATS: Record<string, { floor: FloorNo; room: string; px: number; py: number; rot: number; node: string }> = {
-  // Hawa (profile "default") → Ruang COO workstation, townhall.ts buildL2: put(g, Workstation(), 1725, 405, 180).
-  default: { floor: 2, room: "Ruang COO", px: 1725, py: 405, rot: 180, node: "coo" },
-  // Goku (profile "goku_cto") -> Ruang CTO workstation, townhall.ts buildL2: put(g, Workstation(...), 1566, 405, 180).
-  goku_cto: { floor: 2, room: "Ruang CTO", px: 1566, py: 405, rot: 180, node: "cto" },
+  // Ruang COO workstation, townhall.ts buildL2: put(g, Workstation(), 1725, 405, 180).
+  coo: { floor: 2, room: "Ruang COO", px: 1725, py: 405, rot: 180, node: "coo" },
+  // Ruang CTO workstation, townhall.ts buildL2: put(g, Workstation(...), 1566, 405, 180).
+  cto: { floor: 2, room: "Ruang CTO", px: 1566, py: 405, rot: 180, node: "cto" },
 };
 
-/** Seat owners whose private-room monitor + desk lamp light up while working there (TownHall ctoDesk / cooDesk). */
+/** Seats whose private-room monitor + desk lamp light up while their owner works there (TownHall ctoDesk / cooDesk). */
 const SEAT_FX: Record<string, { node: string; desk: "ctoDesk" | "cooDesk" }> = {
-  goku_cto: { node: "cto", desk: "ctoDesk" },
-  default: { node: "coo", desk: "cooDesk" },
+  cto: { node: "cto", desk: "ctoDesk" },
+  coo: { node: "coo", desk: "cooDesk" },
 };
 
 function hashStr(s: string) { let h = 2166136261; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619); return h >>> 0; }
@@ -421,7 +426,7 @@ export class OfficeScene3D {
     if (meta.reason !== undefined) d.reason = meta.reason ?? "";
     if (meta.color && meta.color !== d.color) {
       d.color = meta.color;
-      const dim = !!a.dimmed; this.setDim(a, false); if (d.id !== "beerus_digital_lead") a.shirt.color.set(meta.color); this.setDim(a, dim);
+      const dim = !!a.dimmed; this.setDim(a, false); if (d.figure !== "cat") a.shirt.color.set(meta.color); this.setDim(a, dim);
       changed = true;
     }
     if (STATUS[status] && status !== prev) {
@@ -648,16 +653,16 @@ export class OfficeScene3D {
     this.spot(2, "Coffee Corner", "idle", 862.5, 1560, -90, "sit", "cc", { y: 0.05 }); this.spot(2, "Coffee Corner", "idle", 937.5, 1560, 90, "sit", "cc0", { y: 0.05 });
     this.spot(2, "Coffee Corner", "idle", 1022.5, 1620, -90, "sit", "cc0", { y: 0.05 }); this.spot(2, "Coffee Corner", "idle", 1097.5, 1620, 90, "sit", "cc0", { y: 0.05 });
     this.spot(2, "Coffee Corner", "idle", 500, 1520, 180, "sit", "cc", { y: 0.05, pri: 1 }); this.spot(2, "Coffee Corner", "idle", 560, 1560, 180, "sit", "cc", { y: 0.05, pri: 1 });
-    /* ---------- Lantai 2: personal work seats (SEATS, keyed by profile id) ---------- */
+    /* ---------- Lantai 2: personal work seats (SEATS, keyed by seat name) ---------- */
     // Corridor east of the pods (x 1350) north to the collaboration area, east to the Ruang COO door gap (x 1650-1688, wall y 474).
     n2("cooA", 1350, 1000); n2("cooB", 1350, 500); n2("cooC", 1669, 500); n2("cooD", 1669, 440); n2("coo", 1669, 374);
     this.link(2, "arr", "cooA", "cooB", "cooC", "cooD", "coo");
-    // Ruang CTO: branch off the shared cooC corridor node, through the CTO door gap, to Goku's seat.
+    // Ruang CTO: branch off the shared cooC corridor node, through the CTO door gap, to the CTO seat.
     n2("ctoC", 1619, 500); n2("ctoD", 1619, 440); n2("cto", 1566, 374);
     this.link(2, "cooC", "ctoC", "ctoD", "cto");
-    Object.entries(SEATS).forEach(([profile, st]) => {
+    Object.entries(SEATS).forEach(([seat, st]) => {
       const [x, z] = this.off(st.px, st.py, st.rot, 0, 0.62);
-      this.spot(st.floor, st.room, "seat:" + profile, x, z, st.rot, "type", st.node, { y: 0.05 });
+      this.spot(st.floor, st.room, "seat:" + seat, x, z, st.rot, "type", st.node, { y: 0.05 });
     });
 
     /* ---------- Lantai 3: game room / rest area (break) ---------- */
@@ -688,7 +693,7 @@ export class OfficeScene3D {
   private buildAgent(d: AgentData, deskIdx: number): Agent3D {
     if (d.id === CLAUDE_AGENT_ID) return this.buildOrb(d, deskIdx);
     if (d.id === OPENCODE_AGENT_ID) return this.buildTerminal(d, deskIdx);
-    if (d.id === "beerus_digital_lead") return this.buildBeerus(d, deskIdx);
+    if (d.figure === "cat") return this.buildCatFigure(d, deskIdx);
     const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
     const sm = new THREE.MeshLambertMaterial({ color: d.color }), skin = SKINS[deskIdx % SKINS.length], hair = HAIRS[(deskIdx * 5 + 2) % HAIRS.length];
     this.box(body, 0.44, 0.48, 0.26, 0, 0.45, 0, sm);
@@ -725,8 +730,8 @@ export class OfficeScene3D {
     return a;
   }
 
-  /** Beerus: bald purple-skinned voxel figure with tiered ears, tail, black vest, cyan baggy pants. */
-  private buildBeerus(d: AgentData, deskIdx: number): Agent3D {
+  /** "cat" figure: bald purple-skinned voxel figure with tiered ears, tail, black vest, cyan baggy pants. */
+  private buildCatFigure(d: AgentData, deskIdx: number): Agent3D {
     const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
     // Black vest: deliberately not d.color (guarded in setAgentState()).
     const sm = new THREE.MeshLambertMaterial({ color: "#1A1A1A" });
@@ -775,7 +780,7 @@ export class OfficeScene3D {
     const armL = limb(-0.29, 0.91, 0.13, 0.42, 0.15, "#9B72CF");
     const armR = limb(0.29, 0.91, 0.13, 0.42, 0.15, "#9B72CF");
     for (const pv of [armL, armR]) {
-      const wrist = new THREE.Mesh(this.geo("beerusBangle", () => new THREE.TorusGeometry(0.065, 0.012, 8, 16)), this.M("#FFD700"));
+      const wrist = new THREE.Mesh(this.geo("catBangle", () => new THREE.TorusGeometry(0.065, 0.012, 8, 16)), this.M("#FFD700"));
       wrist.position.set(0, -0.36, 0); wrist.rotation.x = Math.PI / 2; wrist.castShadow = true; pv.add(wrist);
       const upper = wrist.clone(); upper.position.set(0, -0.06, 0); pv.add(upper);
     }
@@ -1044,6 +1049,7 @@ export class OfficeScene3D {
     const d: AgentData = {
       id, name: name || id, role: meta.role ?? "", status: STATUS[status] ? status : "idle", task: task ?? "",
       color: meta.color || "#6b7785", lastActive: meta.lastActive ?? null, reason: meta.reason ?? "",
+      seat: meta.seat, figure: meta.figure,
     };
     const a = this.buildAgent(d, desk);
     a.tag.el.addEventListener("click", () => { this.select(a.data.id); this.opts.onSelect?.(a.data.id); });
@@ -1131,9 +1137,9 @@ export class OfficeScene3D {
     m.emissiveIntensity = on ? 0.9 : 1;
   }
   /** Private-room monitor + desk lamp: on only while the seat owner is seated at their node and status is working.
-   *  Goku (goku_cto) → Ruang CTO, Hawa (profile "default") → Ruang COO. No-op for every other agent. */
+   *  Seat "cto" → Ruang CTO, seat "coo" → Ruang COO. No-op for agents without a seat. */
   private ctoFX(a: Agent3D) {
-    const cfg = SEAT_FX[a.data.id];
+    const cfg = a.data.seat ? SEAT_FX[a.data.seat] : undefined;
     if (!cfg) return;
     const on = a.atSpot && a.spot?.node === cfg.node && a.data.status === "working";
     const d = this.th[cfg.desk];
@@ -1142,7 +1148,7 @@ export class OfficeScene3D {
   }
   private pickSpot(a: Agent3D): Spot | null {
     const use = STATUS[a.data.status].use;
-    if (a.data.status === "working") { const own = this.spots.find((s) => s.use[0] === "seat:" + a.data.id); if (own) return own; }
+    if (a.data.status === "working" && a.data.seat) { const own = this.spots.find((s) => s.use[0] === "seat:" + a.data.seat); if (own) return own; }
     if (use === "desk") { const ds = this.spots.filter((s) => s.use[0] === "desk"); return ds[a.deskIdx % ds.length]; }
     if (a.spot && a.spot.use.indexOf(use) >= 0) return a.spot;
     let free = this.spots.filter((s) => s.use.indexOf(use) >= 0 && !s.by);
@@ -1227,7 +1233,7 @@ export class OfficeScene3D {
   private locText(a: Agent3D) {
     if (a.orb) return "Area Kerja Agen, lantai 2";
     if (a.terminal) return "Area Kerja Agen · OpenCode, lantai 2";
-    // Seat-holders (e.g. Hawa → Ruang COO) get their room from the spot itself: "Ruang COO, lantai 2".
+    // Seat-holders (e.g. seat "coo" → Ruang COO) get their room from the spot itself: "Ruang COO, lantai 2".
     const s = a.spot; if (!s) return "–";
     return (a.atSpot ? "" : "Menuju ") + s.room + ", lantai " + s.floor;
   }
