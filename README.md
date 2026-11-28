@@ -1,47 +1,209 @@
 # Agent Control Center
 
-Agent Control Center (formerly Mission Control V2): local, read-only dashboard for the Hermes agent team (default/Hawa, goku_cto, bejita_video_editor,
-kuririn_dev_lead, bulma_uiux) with a Three.js "office" view. Successor to ~/mission-control (v1).
+A local, read-only dashboard for monitoring a team of AI agents built on
+[Hermes Agent](https://hermes-agent.nousresearch.com/docs) (multi-profile setups), plus an
+interactive 3D "office" (Three.js) where every agent has a desk and moves between rooms
+based on what it is actually doing.
 
-- Backend: FastAPI (Python venv) in `api/`. Reads ~/.hermes strictly read-only
-  (SQLite `mode=ro` + `PRAGMA query_only`, files opened for reading only).
-- Frontend: Vite + React + TypeScript in `src/`, built to Susi's design spec
-  (`~/.hermes/profiles/bulma_uiux/deliverables/mission-control-v2-design-spec.md`):
-  Dashboard, Agents, Task Board, Calendar, Activity, Memory & Knowledge, and a plain-Three.js
-  3D office (`src/office/`, lazy-loaded). Hash routes (`/#/agents?agent=goku_cto`), since the
-  static mount has no SPA fallback. Token is kept in localStorage `mc.token`; a 401 clears it.
-- One port in production: 8742 serves `/health`, `/api/*` and the built frontend (`dist/`).
-- Every `/api/*` route requires `Authorization: Bearer <MISSION_CONTROL_V2_API_TOKEN>`.
-- Binds to 127.0.0.1 only (config refuses anything else).
+Agent Control Center never changes your agents. It only reads the data Hermes already
+writes to `~/.hermes`: profiles, sessions, the Kanban board, cron jobs, memory files and
+skills. Each Hermes profile shows up as one agent automatically.
+
+![Dashboard](docs/images/dashboard.png)
+*Dashboard: team status, tools, sessions, cron health, gateway status and open tasks at a glance.*
+
+> The screenshots in this README come from a demo Hermes home with generic profiles and
+> synthetic data. They contain no real agents, conversations or credentials.
+
+## Features
+
+| View | What it shows |
+|------|---------------|
+| **Dashboard** | Team status per agent, tool presence, sessions in the last 24 h, cron health, gateway status, open tasks, recent activity |
+| **Agents** | One card per Hermes profile: role, live status, latest model, session/skill counts, last activity; click a card for details |
+| **Task Board** | The shared Hermes Kanban board (Triage, Todo, Scheduled, Ready, Running, Blocked, Review, Done), filterable by agent |
+| **Calendar** | Cron job runs per agent in month/week view: success, failure, running and upcoming runs |
+| **Activity** | Recent sessions across all profiles with model, tool calls and status |
+| **Memory & Knowledge** | Each agent's `MEMORY.md` / `USER.md` and its installed skills, grouped by category |
+| **Workflow** | Diagram of how requests flow through the team (who coordinates, who plans, who builds) |
+| **Token Monitor** | Token and cost usage per model and per agent, plus account rate-limit windows when available |
+| **Graphify** | Code-graph statistics for this repository (optional, needs the `graphify` CLI) |
+| **3D Office** | A multi-floor Three.js office: agents sit at their desks, meet, or take a break according to their real state |
+
+Optional integrations are detected automatically: Claude Code CLI and OpenCode (live process
+presence) and OpenClaw agents (allowlisted, read-only fields). If they are not installed,
+they simply show as unavailable.
+
+### Screenshots
+
+![Agents](docs/images/agents.png)
+*Agents: every Hermes profile becomes an agent card with status, model and activity.*
+
+![Task Board](docs/images/task-board.png)
+*Task Board: the shared Hermes Kanban board, filterable by agent.*
+
+![Calendar](docs/images/calendar.png)
+*Calendar: cron runs per agent, with failed runs highlighted.*
+
+![Workflow](docs/images/workflow.png)
+*Workflow: how a technical request moves from the user through the team.*
+
+![Memory & Knowledge](docs/images/memory.png)
+*Memory & Knowledge: an agent's memory files and installed skills.*
+
+### 3D Office
+
+![3D Office overview](docs/images/office-overview.png)
+*3D Office overview: building, roster panel and live agent states.*
+
+![3D Office, floor 1](docs/images/office-floor-1.png)
+*Single-floor view: workrooms, meeting rooms and lounge, with agents at their desks.*
+
+![3D Office at night](docs/images/office-night.png)
+*Night mode close-up of the building facade and rooftop.*
+
+## How agents are discovered
+
+Agents are read from your own Hermes installation. You do not register them anywhere:
+
+- The top-level `~/.hermes` is the `default` profile.
+- Every directory under `~/.hermes/profiles/` is one more agent.
+- The `description` in a profile's `profile.yaml` is used as its display name.
+
+A typical team might look like this (names are only examples; use whatever profiles you have):
+
+| Example profile | Role |
+|-----------------|------|
+| `default` | Coordinator: receives requests and delegates |
+| `engineering-lead` | Architecture, technical planning, reviews |
+| `developer` | Implementation, tests, bug fixes |
+| `designer` | UI/UX design and visual review |
+| `video-editor` | Editing and rendering |
+| `security` | Risk audits and security controls |
+
+Status is never guessed. An agent is "running" only when its `gateway.lock` points to a live
+process with a matching start time; "working" / "reviewing" come from claimed Kanban tasks.
+Anything that cannot be verified is shown as "unknown".
+
+> Note: agent colors, pixel avatars, desk positions and the Workflow diagram are defined in
+> `src/theme/agents.ts` and `src/views/Workflow.tsx`. Edit those files to match your own
+> profile names. Profiles that are not listed there still appear, with a neutral style.
+
+## Architecture
+
+```
+Browser ──► 127.0.0.1:8742 ──► FastAPI (api/)
+                               ├── /health
+                               ├── /api/*      (Bearer token required)
+                               └── /           (built frontend from dist/)
+                                     │
+                                     ▼  read-only
+                               ~/.hermes  (profiles, state.db, kanban.db, cron, memories, skills)
+```
+
+- **Backend:** FastAPI (Python) in `api/`. `api/sources/` holds the read-only data readers,
+  `api/routers/` the HTTP endpoints. SQLite databases are opened with `mode=ro` plus
+  `PRAGMA query_only`; files are only opened for reading.
+- **Frontend:** Vite + React + TypeScript in `src/`. Views live in `src/views/`, the Three.js
+  office in `src/office/` (lazy-loaded). Hash routes (`/#/agents`, `/#/office`, ...) are used
+  because the static mount has no SPA fallback.
+- **One port in production:** port 8742 serves `/health`, `/api/*` and the built frontend.
+- **Local only:** the server binds to `127.0.0.1`; the config refuses any other host.
+- **Auth:** every `/api/*` route requires `Authorization: Bearer <token>`. The browser asks for
+  the token once and keeps it in `localStorage`; a 401 clears it.
 
 API reference for frontend work: [API_CONTRACT.md](API_CONTRACT.md).
 
-Team operating workflow: [docs/DELEGATION_WORKFLOW.md](docs/DELEGATION_WORKFLOW.md).
-App/code follows Hawa → Goku → Kuririn + Bulma → Claude Code CLI; video follows
-Hawa → Bejita → Claude Code CLI. Hawa coordinates and verifies rather than
-implementing directly.
+## Requirements
+
+- Linux (status checks read `/proc`)
+- Python 3 with `venv` (the pinned versions in `requirements.txt` were verified on Python 3.14)
+- Node.js and npm (verified on Node.js 24)
+- A Hermes Agent installation with data in `~/.hermes`
+- Optional: Claude Code CLI, OpenCode, OpenClaw, `graphify` CLI
 
 ## Setup
 
-    python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
-    NODE_OPTIONS=--max-old-space-size=512 npm ci --no-audit --no-fund
-    cp .env.example .env && chmod 600 .env   # then set MISSION_CONTROL_V2_API_TOKEN
-    # token: .venv/bin/python -c "import secrets; print(secrets.token_urlsafe(32))"
+```bash
+git clone <this-repository-url> ai-coworking-space
+cd ai-coworking-space
+
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+npm ci --no-audit --no-fund
+
+cp .env.example .env && chmod 600 .env
+# Generate a token and put it in .env as MISSION_CONTROL_V2_API_TOKEN:
+.venv/bin/python -c "import secrets; print(secrets.token_urlsafe(32))"
+```
 
 ## Run
 
-    ./start.sh     # production: API + dist/ on http://127.0.0.1:8742
-    ./dev.sh       # dev: API on :8742 (--reload) + Vite on http://127.0.0.1:5173 (proxies /api)
-    npm run build  # typecheck + build frontend into dist/
+```bash
+npm run build   # typecheck + build the frontend into dist/
+./start.sh      # production: API + dist/ on http://127.0.0.1:8742
+./dev.sh        # development: API on :8742 (--reload) + Vite on http://127.0.0.1:5173 (proxies /api)
+```
+
+Open the URL in your browser and paste the token when asked.
 
 ## Check
 
-    curl -s http://127.0.0.1:8742/health
-    curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8742/api/office/state
+```bash
+curl -s http://127.0.0.1:8742/health
+set -a; . ./.env; set +a
+curl -s -H "Authorization: Bearer $MISSION_CONTROL_V2_API_TOKEN" http://127.0.0.1:8742/api/office/state
+```
 
-`tools/sqlq.py DB 'SQL'` is a read-only SQLite helper (no sqlite3 binary on this host).
+Helpers in `tools/`:
 
-## Host note
+- `tools/apiget.py /api/<endpoint>`: GET an endpoint using the token from `.env` (never printed).
+- `tools/sqlq.py DB 'SQL'`: read-only SQLite query helper, handy when the `sqlite3` binary is missing.
 
-This machine has ~4 GB RAM and no swap. Keep Node capped
-(`NODE_OPTIONS=--max-old-space-size=512`) for installs, builds and the dev server.
+Tests in `tests/` are plain Python scripts, for example `.venv/bin/python tests/test_office_rules.py`
+(they need a `.env`, because the config fails fast without a token).
+
+## Configuration
+
+All settings live in `.env` (see `.env.example`):
+
+| Variable | Purpose |
+|----------|---------|
+| `MISSION_CONTROL_V2_API_TOKEN` | Required. Bearer token for `/api/*`. The server refuses to start without it or with the placeholder value. |
+| `BIND_HOST` | Must be `127.0.0.1`. |
+| `BIND_PORT` | Port for the API and the built frontend (default 8742). |
+| `MISSION_CONTROL_V2_HERMES_ROOT` | Optional. Hermes data root (default `~/.hermes`). `$HERMES_HOME` is intentionally ignored. |
+| `MISSION_CONTROL_V2_OPENCLAW_ROOT` | Optional. OpenClaw data root (default `~/.openclaw`). |
+
+### Low-memory hosts
+
+On small machines (a few GB of RAM, no swap), cap the Node heap for installs, builds and the
+dev server, for example:
+
+```bash
+NODE_OPTIONS=--max-old-space-size=512 npm ci --no-audit --no-fund
+NODE_OPTIONS=--max-old-space-size=512 npm run build
+```
+
+`dev.sh` applies this cap to the Vite dev server by default.
+
+## Security notes
+
+- The app is designed for a single local user. It binds to `127.0.0.1` only; to reach it from
+  another machine, use an SSH tunnel or a reverse proxy with its own authentication and TLS.
+- Keep `.env` private (`chmod 600`) and never commit it. Rotate the token if it leaks.
+- The backend is read-only by design, but the dashboard does display agent memory files,
+  session titles and task names. Treat the UI as being as sensitive as `~/.hermes` itself.
+- OpenClaw data can contain secrets; only an allowlist of fields is read from it.
+
+## Contributing
+
+Issues and pull requests are welcome. Please:
+
+1. Keep the backend strictly read-only toward `~/.hermes`.
+2. Run `npm run build` (typecheck + build) and the relevant scripts in `tests/` before opening a PR.
+3. Never include real agent data, tokens or personal information in code, docs or screenshots.
+
+## License
+
+License: TBD. No license file has been added yet, so all rights are reserved by the author
+until one is chosen.
