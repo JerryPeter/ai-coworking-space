@@ -1,0 +1,240 @@
+// Public read-only 3D office (/live). Data comes ONLY from GET /api/public/office (no Authorization header,
+// allowlisted fields: name/role/colour/desk/status). The scene runs in publicMode, so the detail panel never
+// shows task, reason or activity times. Selecting an agent never changes the URL.
+import { ChevronDown, ChevronUp, House, Minus, Moon, Plus, Sun, Tag } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { CLAUDE_AGENT_ID, OPENCODE_AGENT_ID, OfficeScene3D, STATUS, webglAvailable, type AgentStatus, type OpenCodeState, type Preset } from "../office/OfficeScene3D";
+import { MODE_KEY, readMode, readTod, store, TOD_KEY, type TimeOfDay } from "../office/palettes";
+import { LOCALES, setServerLocale, setUserLocale, t, useLocale, type TKey } from "../i18n";
+
+const ENDPOINT = "/api/public/office";
+const POLL_MS = 5_000;
+const LABELS_KEY = "mc.live.labels";
+
+type PublicStatus = "working" | "idle" | "offline";
+interface PublicAgent {
+  id: string;
+  kind: "hermes" | "openclaw";
+  displayName: string;
+  shortName: string;
+  role: string;
+  color: string;
+  desk: number | null;
+  seat: string | null;
+  figure: string | null;
+  status: PublicStatus;
+}
+interface PublicOffice {
+  locale: string;
+  agents: PublicAgent[];
+  tools: { claude: PublicStatus; opencode: "working" | "standby" | "offline" };
+  generated_at: string;
+}
+
+const FLOORS: { p: Preset; label: TKey; title: TKey }[] = [
+  { p: 1, label: "office.floor.f1", title: "office.floor.f1Title" },
+  { p: 2, label: "office.floor.f2", title: "office.floor.f2Title" },
+  { p: 3, label: "office.floor.f3", title: "office.floor.f3Title" },
+  { p: 4, label: "office.floor.roof", title: "office.floor.roofTitle" },
+  { p: "all", label: "office.floor.all", title: "office.floor.allTitle" },
+  { p: "x", label: "office.floor.split", title: "office.floor.splitTitle" },
+];
+
+const agentStatus = (s: string): AgentStatus => (s === "working" ? "working" : s === "idle" ? "idle" : "offline");
+const OPC: readonly OpenCodeState[] = ["working", "standby", "offline"];
+const opcState = (s: string): OpenCodeState => ((OPC as readonly string[]).includes(s) ? (s as OpenCodeState) : "unknown");
+const isMobile = () => window.matchMedia?.("(max-width: 599px)").matches ?? false;
+
+type Load = { data: PublicOffice | null; disabled: boolean; error: boolean; okAt: number | null };
+
+/** Poll the public endpoint every 5 s (paused while the tab is hidden). Keeps the last good payload on errors. */
+function usePublicOffice(): Load {
+  const [st, setSt] = useState<Load>({ data: null, disabled: false, error: false, okAt: null });
+  useEffect(() => {
+    let alive = true, timer: number | undefined, ctrl: AbortController | null = null;
+    const tick = async () => {
+      window.clearTimeout(timer);
+      if (document.hidden) return;
+      ctrl?.abort(); ctrl = new AbortController();
+      try {
+        const r = await fetch(ENDPOINT, { signal: ctrl.signal, credentials: "omit" });
+        if (!alive) return;
+        if (r.status === 404) { setSt((p) => ({ ...p, disabled: true, error: false })); return; } // feature off: stop polling
+        if (!r.ok) throw new Error(String(r.status));
+        const data = (await r.json()) as PublicOffice;
+        if (!alive) return;
+        setServerLocale(data.locale);
+        setSt({ data, disabled: false, error: false, okAt: Date.now() });
+      } catch (e) {
+        if (!alive || (e as Error).name === "AbortError") return;
+        setSt((p) => ({ ...p, error: true }));
+      }
+      if (alive && !document.hidden) timer = window.setTimeout(tick, POLL_MS);
+    };
+    const onVis = () => { if (!document.hidden) void tick(); else window.clearTimeout(timer); };
+    document.addEventListener("visibilitychange", onVis);
+    void tick();
+    return () => { alive = false; window.clearTimeout(timer); ctrl?.abort(); document.removeEventListener("visibilitychange", onVis); };
+  }, []);
+  return st;
+}
+
+export default function LiveOffice() {
+  const locale = useLocale();
+  const { data, disabled, error, okAt } = usePublicOffice();
+  const host = useRef<HTMLDivElement>(null);
+  const scene = useRef<OfficeScene3D | null>(null);
+  const [ready, setReady] = useState(false);
+  const [gl] = useState(webglAvailable);
+  const [sceneError, setSceneError] = useState<string | null>(null);
+  const [preset, setPresetState] = useState<Preset>(readMode);
+  const [tod, setTod] = useState<TimeOfDay>(readTod);
+  const [labels, setLabels] = useState(() => { try { return localStorage.getItem(LABELS_KEY) !== "0"; } catch { return true; } });
+  const [tbOpen, setTbOpen] = useState(() => !isMobile());
+  const ui = useRef({ preset, tod, labels });
+  ui.current = { preset, tod, labels };
+  const sceneOk = gl && !sceneError && !disabled;
+
+  useEffect(() => { document.title = t("live.title"); }, [locale]);
+
+  // Mount the scene; remount on locale change so in-scene labels follow the language.
+  useEffect(() => {
+    if (!host.current || !sceneOk) return;
+    const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+    let s: OfficeScene3D;
+    try {
+      s = new OfficeScene3D(host.current, {
+        publicMode: true,
+        onFirstFrame: () => setReady(true),
+        onPresetChange: (p) => { setPresetState(p); store(MODE_KEY, String(p)); },
+        reducedMotion,
+      });
+    } catch (e) {
+      setSceneError((e as Error).message);
+      return;
+    }
+    scene.current = s;
+    s.setLabels(ui.current.labels);
+    s.setTimeOfDay(ui.current.tod, { instant: true });
+    if (ui.current.preset !== "all") s.preset(ui.current.preset, { instant: true });
+    return () => { s.dispose(); scene.current = null; setReady(false); };
+  }, [sceneOk, locale]);
+
+  // Push the public payload into the scene (re-runs on `ready`, so a fresh scene gets it at once).
+  useEffect(() => {
+    const s = scene.current;
+    if (!s || !data) return;
+    const ids: string[] = [];
+    for (const a of data.agents) {
+      // The scene groups/badges OpenClaw agents by the "openclaw:" id prefix (same convention as the dashboard).
+      const sid = a.kind === "openclaw" ? `openclaw:${a.id}` : a.id;
+      s.setAgentState(sid, agentStatus(a.status), a.displayName, null, {
+        role: a.role || null, color: a.color, desk: a.desk ?? undefined, seat: a.seat ?? undefined, figure: a.figure ?? undefined,
+      });
+      ids.push(sid);
+    }
+    const c = data.tools?.claude;
+    s.setRobotState(c === "working" || c === "idle" ? c : "unknown", "");
+    s.setOpenCodeState(opcState(data.tools?.opencode ?? ""), "");
+    ids.push(CLAUDE_AGENT_ID, OPENCODE_AGENT_ID);
+    s.retainAgents(ids);
+  }, [data, ready]);
+
+  const setPreset = useCallback((p: Preset) => { setPresetState(p); store(MODE_KEY, String(p)); scene.current?.preset(p); }, []);
+  const chooseTod = (next: TimeOfDay) => { if (next === tod) return; setTod(next); store(TOD_KEY, next); scene.current?.setTimeOfDay(next); };
+  const toggleLabels = () => {
+    const next = !labels; setLabels(next); scene.current?.setLabels(next);
+    try { localStorage.setItem(LABELS_KEY, next ? "1" : "0"); } catch { /* storage unavailable */ }
+  };
+
+  if (disabled) {
+    return (
+      <main className="live-disabled">
+        <div>
+          <p className="empty-title">{t("live.disabled")}</p>
+          <p className="empty-body">{t("live.disabledBody")}</p>
+        </div>
+      </main>
+    );
+  }
+
+  const staleTitle = error
+    ? (okAt ? t("live.stale", { time: new Date(okAt).toLocaleTimeString() }) : t("live.staleNoData"))
+    : t("live.badgeTitle");
+  const corner = (
+    <div className="live-corner">
+      <span className={`ov live-badge${error ? " stale" : ""}`} title={staleTitle} role="status">
+        <span className={`badge-dot${error ? "" : " pulse"}`} aria-hidden="true" />
+        <span className="live-badge-text">{t("live.badge")}</span>
+        {error && <span className="sr-only">{staleTitle}</span>}
+      </span>
+      <div className="ov live-locale segmented" role="group" aria-label={t("live.locale")}>
+        {LOCALES.map((l) => (
+          <button key={l} type="button" aria-pressed={locale === l} onClick={() => setUserLocale(l)}>{l.toUpperCase()}</button>
+        ))}
+      </div>
+    </div>
+  );
+
+  if (!sceneOk) {
+    return (
+      <main className="live-fallback webgl-fallback">
+        {corner}
+        <h1 className="empty-title">{t("live.fallback.title")}</h1>
+        <div className="card" style={{ overflow: "hidden" }}>
+          <table className="simple">
+            <thead><tr><th>{t("live.fallback.colName")}</th><th>{t("live.fallback.colStatus")}</th></tr></thead>
+            <tbody>
+              {(data?.agents ?? []).map((a) => {
+                const st = STATUS[agentStatus(a.status)];
+                return <tr key={a.id}><td>{a.displayName}</td><td style={{ color: st.color, fontWeight: 600 }}>{t(st.labelKey)}</td></tr>;
+              })}
+            </tbody>
+          </table>
+          {!data && <p className="sm muted" style={{ padding: 16 }}>{error ? t("live.staleNoData") : t("live.fallback.empty")}</p>}
+        </div>
+      </main>
+    );
+  }
+
+  return (
+    <main className="office live-page" data-style="1">
+      <div className="office-frame">
+        <div ref={host} className={`office-canvas${ready ? " ready" : ""}`} />
+        {!ready && (
+          <div className="live-loading" role="status">
+            <span className="live-spinner spin" aria-hidden="true" />
+            <span>{t("live.loading")}</span>
+          </div>
+        )}
+        <button type="button" className="ov live-tb-toggle" aria-expanded={tbOpen} aria-controls="live-toolbar"
+          aria-label={t(tbOpen ? "live.toolbar.hide" : "live.toolbar.show")} title={t(tbOpen ? "live.toolbar.hide" : "live.toolbar.show")}
+          onClick={() => setTbOpen(!tbOpen)}>{tbOpen ? <ChevronUp size={18} /> : <ChevronDown size={18} />}</button>
+        <div id="live-toolbar" className={`ov ov-tl th-bar${tbOpen ? "" : " collapsed"}`} role="toolbar" aria-label={t("office.tb.aria")}>
+          <div className="segmented" role="radiogroup" aria-label={t("office.tb.todAria")}>
+            <button className="icon tod-day" role="radio" aria-checked={tod === "day"} aria-pressed={tod === "day"} aria-label={t("office.tb.day")} title={t("office.tb.dayTitle")}
+              onClick={() => chooseTod("day")}><Sun size={16} /></button>
+            <button className="icon tod-night" role="radio" aria-checked={tod === "night"} aria-pressed={tod === "night"} aria-label={t("office.tb.night")} title={t("office.tb.nightTitle")}
+              onClick={() => chooseTod("night")}><Moon size={16} /></button>
+          </div>
+          <span className="ov-sep" aria-hidden="true" />
+          <div className="segmented" role="group" aria-label={t("office.tb.floorsAria")}>
+            {FLOORS.map(({ p, label, title }) => (
+              <button key={String(p)} aria-pressed={preset === p} title={t(title)} onClick={() => setPreset(p)}>{t(label)}</button>
+            ))}
+          </div>
+          <span className="ov-sep" aria-hidden="true" />
+          <div className="segmented">
+            <button className="icon" aria-pressed={labels} aria-label={t("office.tb.labels")} title={t("office.tb.labelsTitle")} onClick={toggleLabels}><Tag size={16} /></button>
+            <button className="icon" aria-label={t("office.tb.reset")} title={t("office.tb.resetTitle")} onClick={() => scene.current?.resetCamera()}><House size={16} /></button>
+          </div>
+        </div>
+        {corner}
+        <div className="th-zoom">
+          <button className="ov" aria-label={t("office.tb.zoomIn")} title={t("office.tb.zoomIn")} onClick={() => scene.current?.zoom(0.75)}><Plus size={18} /></button>
+          <button className="ov" aria-label={t("office.tb.zoomOut")} title={t("office.tb.zoomOut")} onClick={() => scene.current?.zoom(1.33)}><Minus size={18} /></button>
+        </div>
+      </div>
+    </main>
+  );
+}

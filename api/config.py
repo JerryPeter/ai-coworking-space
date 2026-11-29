@@ -36,5 +36,9 @@ AGENTS_CONFIG_PATH: Path | None = Path(_agents_cfg).expanduser() if _agents_cfg 
 # Optional UI language ("en" | "id"). Overrides the "locale" key of the agents config; unset -> config, else "en".
 LOCALE: str = os.getenv("MISSION_CONTROL_V2_LOCALE", "").strip().lower()
 
+# Optional public read-only 3D office page (/live + GET /api/public/office): "1"/"0" overrides
+# `public_office.enabled` in the agents config. Unset -> the config value, which defaults to off.
+PUBLIC_OFFICE: str = os.getenv("MISSION_CONTROL_V2_PUBLIC_OFFICE", "").strip().lower()
+
 # Production frontend (Vite build output). Served at / only if it exists.
 FRONTEND_DIST: Path = PROJECT_ROOT / "dist"

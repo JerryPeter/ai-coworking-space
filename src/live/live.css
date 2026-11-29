@@ -1,0 +1,50 @@
+/* Public /live page: full-bleed 3D office, no app shell, no body scroll (iframe-friendly). */
+html, body.live-body { height: 100%; margin: 0; overflow: hidden; overscroll-behavior: none; }
+body.live-body #root { height: 100%; }
+
+.live-page { position: fixed; inset: 0; width: 100vw; height: 100dvh; min-height: 0; }
+/* Not inside the app sidebar layout: never inset the frame (light theme rule in components.css). */
+.live-page .office-frame { margin: 0; border: 0; border-radius: 0; }
+
+/* Top-right cluster: Live badge + EN/ID toggle. The scene's roster moves down to make room. */
+.live-corner { position: absolute; top: 16px; right: 16px; z-index: 7; display: flex; align-items: center; gap: 8px; }
+.live-corner .ov { position: static; }
+.live-badge { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; font-size: 13px; font-weight: 600; color: var(--text-primary); }
+.live-badge .badge-dot { color: var(--outcome-success); }
+.live-badge.stale .badge-dot { color: var(--status-reviewing, var(--text-muted)); }
+.live-locale { display: inline-flex; height: 32px; padding: 2px; gap: 2px; }
+.live-locale button { min-width: 32px; height: 100%; padding: 0 8px; border: 0; border-radius: 6px; background: transparent; color: var(--text-secondary); font-size: 13px; font-weight: 600; cursor: pointer; }
+.live-locale button[aria-pressed="true"] { background: var(--bg-surface-hover); color: var(--text-primary); }
+.live-locale button:focus-visible, .live-tb-toggle:focus-visible { outline: 2px solid var(--accent, var(--accent-primary)); outline-offset: 2px; }
+
+.live-page .o3d-roster { top: 64px; }
+.live-page .o3d-toggle { top: 70px; }
+.live-page .o3d-toggle.closed { top: 64px; }
+.live-page .th-bar { transition: transform 240ms ease, opacity 240ms ease, visibility 0s linear 0s; }
+
+/* Toolbar collapse toggle: only on small screens. */
+.live-tb-toggle { display: none; }
+
+.live-loading { position: absolute; inset: 0; z-index: 4; display: grid; place-content: center; justify-items: center; gap: 12px; background: var(--bg-page); color: var(--text-secondary); font-size: var(--text-sm); }
+.live-spinner { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--border-default); border-top-color: var(--text-primary); }
+
+.live-disabled { display: grid; place-items: center; height: 100dvh; padding: 24px; text-align: center; background: var(--bg-page); }
+.live-fallback { position: fixed; inset: 0; overflow: auto; display: flex; flex-direction: column; gap: 16px; background: var(--bg-page); }
+.live-fallback .live-corner { position: fixed; }
+.live-fallback h1 { margin: 40px 0 0; }
+
+@media (max-width: 599px) {
+  .live-corner { top: 10px; right: 10px; gap: 6px; }
+  .live-badge { padding: 0 10px; }
+  .live-badge-text { display: none; }
+  .live-tb-toggle { display: inline-flex; align-items: center; justify-content: center; top: 10px; left: 10px; z-index: 6; width: 40px; height: 40px; padding: 0; color: var(--text-primary); cursor: pointer; }
+  .live-page .th-bar { top: 58px; left: 10px; max-width: calc(100% - 20px); flex-wrap: wrap; }
+  .live-page .th-bar.collapsed { transform: translateY(-120%); opacity: 0; visibility: hidden; pointer-events: none; transition: transform 240ms ease, opacity 240ms ease, visibility 0s linear 240ms; }
+  .live-page .th-bar .segmented { flex-wrap: wrap; height: auto; flex: 1 1 auto; }
+  .live-page .th-bar .segmented button { min-height: 32px; }
+  .live-page .th-bar .segmented button.icon { min-width: 32px; }
+}
+@media (max-width: 780px) {
+  .live-page .o3d-roster { top: auto; }
+  .live-page .o3d-toggle, .live-page .o3d-toggle.closed, .live-page .o3d-roster:not(.closed) ~ .o3d-toggle { top: auto; bottom: 16px; left: 10px; right: auto; }
+}

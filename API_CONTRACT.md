@@ -8,7 +8,8 @@ responses, with profile names and identities replaced by generic ones, unless ma
 
 ## 0. Ground rules for frontend code
 
-- **Auth.** Every `/api/*` route needs `Authorization: Bearer <token>`. The token is the
+- **Auth.** Every `/api/*` route needs `Authorization: Bearer <token>` (sole exception: the opt-in public
+  feed `GET /api/public/office`, §12d). The token is the
   `MISSION_CONTROL_V2_API_TOKEN` value in `.env`. The user pastes it into a token form once.
   Store it in `localStorage` (v1 used `mc_api_token`) and clear it on any 401. `/health` and the
   static frontend need no token.
@@ -471,7 +472,8 @@ desk/seat/figure and the Workflow diagram. Not Hermes data: the roster is read f
 2. `config/agents.local.json` (per installation, git-ignored)
 3. `config/agents.example.json` (committed generic roster)
 
-An override replaces the example per top-level key (`agents`, `fallbackPalette`, `workflow`, `locale`); missing
+An override replaces the example per top-level key (`agents`, `fallbackPalette`, `workflow`, `locale`,
+`public_office`); missing
 keys keep the example's value. Invalid entries are dropped and listed in `warnings` (never a 5xx); an
 unreadable override falls back to the example (`source: "example"` + a warning).
 
@@ -494,6 +496,7 @@ interface TeamResponse {
              stages: { agent: ProfileName | "claude_cli" | null /* null = user */; desc: string }[][] }[];
     delegation: { headers: [string, string] | null; rows: [string, string][] };
   };
+  public_office: { enabled: boolean; openclaw: boolean; frame_ancestors: string[] };  // §12d
   warnings: string[];
   fallbacks: Record<ProfileName, { dark: string; light: string }>;  // existing profiles not in `agents`
   source_note: string;
@@ -561,6 +564,63 @@ interface GraphifyFinding {
 ```
 Update job statuses (`queued | running | succeeded | failed`) are codes; `log_tail` is raw graphify CLI output
 (English, never translated).
+
+## 12d. `GET /api/public/office` (public, opt-in) and the `/live` page
+
+Auth: **no**. Read-only feed for the stand-alone public 3D office page `/live` (Vite entry `live.html`).
+Disabled by default: both `/api/public/office` and `/live` return **404** unless `public_office.enabled`
+is `true` in the roster config (§12) or `MISSION_CONTROL_V2_PUBLIC_OFFICE=1`. GET only (other methods:
+405). The payload is built from an explicit allowlist; these keys are exact (a test asserts the key
+sets), nothing else is ever added:
+
+```ts
+interface PublicOffice {
+  locale: "en" | "id";                   // same resolution as /api/team
+  agents: {
+    id: string;                          // opaque "a-" + 12 hex (HMAC of the profile name), stable; NOT the profile name
+    kind: "hermes" | "openclaw";
+    displayName: string; shortName: string;
+    role: string;                        // "" when unset; "OpenClaw" for OpenClaw agents
+    color: string;                       // "#RRGGBB" (roster dark color)
+    desk: number | null; seat: "coo" | "cto" | null; figure: "cat" | null;
+    status: "working" | "idle" | "offline";
+  }[];
+  tools: { claude: "working" | "idle" | "offline"; opencode: "working" | "standby" | "offline" };
+  generated_at: ISODate;                 // second precision
+}
+```
+
+- **Who:** Hermes profiles listed in the roster, in roster order (unlisted profiles are left out, so raw
+  profile names never appear); then OpenClaw team agents only if `public_office.openclaw` is `true`.
+- **Status:** `working` = office state `working` or `reviewing`; `idle` = `idle`; `offline` = `offline` or
+  `unknown`. OpenClaw: running → `working`, gateway up → `idle`, else `offline`. Tool `unknown` → `offline`.
+- **Never included:** task titles/ids, reasons, sessions, memory, models, token usage, cron, paths, pids,
+  command lines, activity timestamps.
+- **Caching / limits:** computed at most once per 5 s server-side; `Cache-Control: public, max-age=5`.
+  60 requests per 60 s per client IP → **429** with `Retry-After`. Behind a reverse proxy on the same
+  host the client IP is taken from `X-Real-IP` (then `X-Forwarded-For`) only when the peer is loopback.
+
+Example (illustrative names):
+
+```json
+{
+  "locale": "en",
+  "agents": [
+    { "id": "a-4be1c09f73d2", "kind": "hermes", "displayName": "Coordinator", "shortName": "Coordinator",
+      "role": "Lead Agent / Coordinator", "color": "#A78BFA", "desk": 0, "seat": "coo", "figure": null, "status": "working" },
+    { "id": "a-91d0e6b2c4a8", "kind": "hermes", "displayName": "Developer", "shortName": "Developer",
+      "role": "Lead Developer", "color": "#84CC16", "desk": 2, "seat": null, "figure": null, "status": "idle" }
+  ],
+  "tools": { "claude": "idle", "opencode": "offline" },
+  "generated_at": "2026-11-30T00:00:00+00:00"
+}
+```
+
+**`GET /live`** serves `dist/live.html` (404 when disabled or not built) with
+`Content-Security-Policy: frame-ancestors 'self' <public_office.frame_ancestors…>` (https origins only;
+invalid entries are dropped with a warning in `/api/team`). Every other response, the dashboard
+included, carries `frame-ancestors 'self'` and `X-Frame-Options: SAMEORIGIN`. The `/live` page calls
+only `/api/public/office` (no token, nothing from `localStorage` is sent).
 
 ## 13. Not in the API yet (gaps vs. the design spec)
 

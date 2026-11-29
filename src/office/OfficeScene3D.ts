@@ -85,6 +85,8 @@ export interface SceneOptions {
   /** Fired when the scene changes floor by itself (selecting an agent on another floor, reset camera). */
   onPresetChange?: (p: Preset) => void;
   reducedMotion?: boolean;
+  /** Public read-only page (/live): the detail panel shows only the agent's name and status. */
+  publicMode?: boolean;
 }
 
 export function webglAvailable(): boolean {
@@ -1378,6 +1380,7 @@ export class OfficeScene3D {
       [tr("office.detail.activity"), a.data.lastActive && !isNaN(Date.parse(a.data.lastActive)) ? ago(Date.parse(a.data.lastActive)) : "–"],
       [tr("office.detail.since"), a.since ? ago(a.since) : "–"],
     ];
+    if (this.opts.publicMode) rows.splice(0, rows.length, rows[1]); // public page: status only, never task/reason/times
     dl.textContent = "";
     rows.forEach(([k, v, color]) => {
       const dd = el("dd", "", v);

@@ -18,5 +18,16 @@ export default defineConfig({
     },
   },
   preview: { host: "127.0.0.1", port: 5173, strictPort: true },
-  build: { outDir: "dist", emptyOutDir: true },
+  build: {
+    outDir: "dist",
+    emptyOutDir: true,
+    // Two pages: the dashboard and the public read-only office (/live, served by FastAPI from dist/live.html).
+    rollupOptions: {
+      input: {
+        // Relative to the Vite root (repo root); avoids needing @types/node for path helpers.
+        main: "index.html",
+        live: "live.html",
+      },
+    },
+  },
 });

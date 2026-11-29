@@ -133,11 +133,73 @@ Each entry in `agents` maps one Hermes profile name (`id`) to its look:
   Every node links to every node of the next stage. `workflow.delegation` fills the "Delegation" table under the diagram.
 - `fallbackPalette`: colors for profiles that are not listed.
 - `locale`: UI language, `"en"` (default) or `"id"` (Bahasa Indonesia). See [Language](#language).
+- `public_office`: the optional public, read-only 3D office page. Off by default. See
+  [Public 3D office page](#public-3d-office-page-live).
 
-Top-level keys you leave out (`agents`, `fallbackPalette`, `workflow`, `locale`) are taken from the
+Top-level keys you leave out (`agents`, `fallbackPalette`, `workflow`, `locale`, `public_office`) are taken from the
 example file. Invalid values are skipped and reported in the `warnings` field of `/api/team`
 (and in the browser console). Profiles that are not listed still appear everywhere, using the
 profile name, a color from `fallbackPalette` and a generic avatar.
+
+## Public 3D office page (`/live`)
+
+An optional, stand-alone page that shows only the 3D office: no sidebar, no login, no token. It is meant
+to be embedded (iframe) or linked from another website, for example `https://office.example.com/live`.
+
+What it shows, and nothing else: for each agent listed in the roster its display name, short name, role,
+color, desk/seat/figure and a coarse status (`working`, `idle` or `offline`), plus the state of the
+Claude Code and OpenCode orbs. Clicking an agent shows its name, role and status. Tasks, sessions,
+memory, models, token usage, cron jobs, paths and activity times are never sent. Hermes profiles that
+are not listed in the roster are left out. The page talks to exactly one endpoint,
+`GET /api/public/office` (no auth, read-only, see [API_CONTRACT.md](API_CONTRACT.md)); every other
+`/api/*` route still requires the token.
+
+Enable it in `config/agents.local.json` (or your `MISSION_CONTROL_V2_AGENTS_CONFIG` file):
+
+```jsonc
+"public_office": {
+  "enabled": true,                                   // default false: /live and the feed return 404
+  "openclaw": false,                                 // also show OpenClaw agents (name + status only)
+  "frame_ancestors": ["https://www.example.com"]     // https origins allowed to embed /live in an iframe
+}
+```
+
+`MISSION_CONTROL_V2_PUBLIC_OFFICE=1` (or `0`) in `.env` overrides `enabled`. Changes in the config file
+apply on the next request; a change in `.env` needs a server restart. The feed is cached for 5 seconds
+and limited to 60 requests per minute per client IP (behind a local reverse proxy, `X-Real-IP` is used).
+
+Framing: `/live` sends `Content-Security-Policy: frame-ancestors 'self' <frame_ancestors>`. Every other
+page, the dashboard included, sends `frame-ancestors 'self'` and `X-Frame-Options: SAMEORIGIN`.
+
+Publishing it through a reverse proxy (nginx example; the app itself stays on `127.0.0.1`):
+
+```nginx
+limit_req_zone $binary_remote_addr zone=office_public:10m rate=30r/m;   # http context
+
+server {
+    listen 443 ssl;
+    server_name office.example.com;
+    # ssl_certificate ... (an https page can only embed an https iframe)
+
+    location = /live      { proxy_pass http://127.0.0.1:8742; proxy_set_header X-Real-IP $remote_addr; }
+    location = /live.html { return 301 /live; }
+    location ^~ /api/public/ {
+        limit_except GET { deny all; }
+        limit_req zone=office_public burst=20 nodelay;
+        limit_req_status 429;
+        proxy_pass http://127.0.0.1:8742;
+        proxy_set_header X-Real-IP $remote_addr;
+    }
+    # Keep any other route (dashboard, /api/*) behind your own access control, or do not proxy it at all.
+}
+```
+
+Embed it from the other site:
+
+```html
+<iframe src="https://office.example.com/live" title="3D office" loading="lazy"
+        style="width:100%;height:80vh;border:0" allow="fullscreen"></iframe>
+```
 
 ## Architecture
 
@@ -145,6 +207,7 @@ profile name, a color from `fallbackPalette` and a generic avatar.
 Browser ──► 127.0.0.1:8742 ──► FastAPI (api/)
                                ├── /health
                                ├── /api/*      (Bearer token required)
+                               ├── /api/public/office, /live   (opt-in, no token, allowlisted fields)
                                └── /           (built frontend from dist/)
                                      │
                                      ▼  read-only
@@ -161,7 +224,7 @@ Browser ──► 127.0.0.1:8742 ──► FastAPI (api/)
   served by `GET /api/team`; see [Customizing the agent roster](#customizing-the-agent-roster).
 - **One port in production:** port 8742 serves `/health`, `/api/*` and the built frontend.
 - **Local only:** the server binds to `127.0.0.1`; the config refuses any other host.
-- **Auth:** every `/api/*` route requires `Authorization: Bearer <token>`. The browser asks for
+- **Auth:** every `/api/*` route except the opt-in `/api/public/office` requires `Authorization: Bearer <token>`. The browser asks for
   the token once and keeps it in `localStorage`; a 401 clears it.
 
 API reference for frontend work: [API_CONTRACT.md](API_CONTRACT.md).
@@ -227,6 +290,7 @@ All settings live in `.env` (see `.env.example`):
 | `MISSION_CONTROL_V2_OPENCLAW_ROOT` | Optional. OpenClaw data root (default `~/.openclaw`). |
 | `MISSION_CONTROL_V2_AGENTS_CONFIG` | Optional. Path to your own agent roster JSON (see [Customizing the agent roster](#customizing-the-agent-roster)). |
 | `MISSION_CONTROL_V2_LOCALE` | Optional. UI language, `en` or `id`. Overrides the `locale` key of the roster config. |
+| `MISSION_CONTROL_V2_PUBLIC_OFFICE` | Optional. `1` / `0` turns the public `/live` page on or off, overriding `public_office.enabled` in the roster config. |
 
 ### Language
 
@@ -267,6 +331,8 @@ NODE_OPTIONS=--max-old-space-size=512 npm run build
 - The backend is read-only by design, but the dashboard does display agent memory files,
   session titles and task names. Treat the UI as being as sensitive as `~/.hermes` itself.
 - OpenClaw data can contain secrets; only an allowlist of fields is read from it.
+- The public `/live` page is off by default. When enabled it exposes agent names, roles and a coarse
+  status to anyone who can reach it; decide whether that is acceptable before publishing it.
 
 ## Contributing
 

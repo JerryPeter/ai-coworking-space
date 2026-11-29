@@ -8,7 +8,8 @@ Resolution order (first match wins):
   2. config/agents.local.json            - per-installation override (git-ignored)
   3. config/agents.example.json          - the committed, generic default roster
 
-The override is merged onto the example per top-level key ("agents", "fallbackPalette", "workflow", "locale"):
+The override is merged onto the example per top-level key ("agents", "fallbackPalette", "workflow", "locale",
+"public_office"):
 a key present in the override replaces the example's value; a missing key keeps the example's.
 Every value is validated and normalized here, because the frontend injects colors into CSS and
 renders the strings: invalid entries are dropped and reported in `warnings` (never a 500).
@@ -32,6 +33,7 @@ TOOL_IDS = ("claude_cli",)      # non-profile ids a Workflow node may reference
 DEFAULT_PALETTE = [{"dark": "#94A3B8", "light": "#475569"}]
 LOCALES = ("en", "id")          # UI languages (src/i18n); keep in sync with LOCALES there
 DEFAULT_LOCALE = "en"
+MERGE_KEYS = ("agents", "fallbackPalette", "workflow", "locale", "public_office")
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 _HEX = re.compile(r"^#[0-9A-Fa-f]{6}$")
@@ -168,7 +170,7 @@ def load_team() -> dict:
             warnings.append(f"override ignored, using the example roster: {err}")
             source = "example"
         else:
-            merged.update({k: v for k, v in over.items() if k in ("agents", "fallbackPalette", "workflow", "locale")})
+            merged.update({k: v for k, v in over.items() if k in MERGE_KEYS})
 
     agents, seen, seats = [], set(), set()
     for i, raw in enumerate(merged.get("agents") or []):
@@ -196,8 +198,50 @@ def load_team() -> dict:
         "agents": agents,
         "fallbackPalette": palette,
         "workflow": _workflow(merged.get("workflow"), warnings),
+        "public_office": _public_office(merged.get("public_office"), warnings),
         "warnings": warnings,
     }
+
+
+_ORIGIN = re.compile(r"^https://[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(:[0-9]{1,5})?$")
+
+
+def _public_office(raw, warnings: list) -> dict:
+    """Public read-only 3D office page (/live + GET /api/public/office). Off unless explicitly enabled.
+
+    enabled         - `public_office.enabled` (bool), overridden by $MISSION_CONTROL_V2_PUBLIC_OFFICE (1/0)
+    openclaw        - also show OpenClaw team agents (name + status only); default false
+    frame_ancestors - https origins allowed to embed /live in an iframe (CSP frame-ancestors, besides 'self')
+    """
+    out = {"enabled": False, "openclaw": False, "frame_ancestors": []}
+    if raw is not None and not isinstance(raw, dict):
+        warnings.append("public_office must be an object, ignored (public page disabled)")
+        raw = None
+    raw = raw or {}
+    for key in ("enabled", "openclaw"):
+        val = raw.get(key)
+        if isinstance(val, bool):
+            out[key] = val
+        elif val is not None:
+            warnings.append(f"public_office.{key} must be true/false, using false")
+    fa = raw.get("frame_ancestors")
+    if fa is not None and not isinstance(fa, list):
+        warnings.append("public_office.frame_ancestors must be a list of https origins, ignored")
+        fa = None
+    for o in fa or []:
+        if isinstance(o, str) and len(o) <= 200 and _ORIGIN.match(o.strip()):
+            if o.strip() not in out["frame_ancestors"] and len(out["frame_ancestors"]) < 8:
+                out["frame_ancestors"].append(o.strip())
+        else:
+            warnings.append(f"public_office.frame_ancestors: {str(o)[:60]!r} is not an https origin, ignored")
+    env = config.PUBLIC_OFFICE
+    if env in ("1", "true", "yes", "on"):
+        out["enabled"] = True
+    elif env in ("0", "false", "no", "off"):
+        out["enabled"] = False
+    elif env:
+        warnings.append("MISSION_CONTROL_V2_PUBLIC_OFFICE must be 1 or 0, ignored")
+    return out
 
 
 def _locale(raw, warnings: list) -> tuple[str, str]:
