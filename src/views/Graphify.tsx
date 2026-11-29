@@ -12,7 +12,20 @@ import { useEffect, useMemo, useState } from "react";
 import { ApiError, apiPost, endpoints, getToken, refetch, useApi } from "../api/client";
 import type { GraphifyFinding, GraphifyJobResponse, GraphifyNode, GraphifyNodeType } from "../api/types";
 import { EmptyState, ErrorPanel, Skeleton } from "../components/ui/States";
+import { hasKey, t, type TParams } from "../i18n";
 import { absolute, relative, useNow } from "../lib/time";
+
+// Findings carry stable codes + params (additive API fields, not yet in api/types.ts). A code the
+// dictionary knows renders as t(`insights.finding.<code>`, params); otherwise the server's English text.
+type FindingCodes = { title_code?: string | null; recommendation_code?: string | null; params?: TParams | null };
+
+function findingText(code: string | null | undefined, params: TParams | null | undefined, fallback: string): string;
+function findingText(code: string | null | undefined, params: TParams | null | undefined, fallback: string | undefined): string | undefined;
+function findingText(code: string | null | undefined, params: TParams | null | undefined, fallback: string | undefined) {
+  const key = code ? `insights.finding.${code}` : "";
+  if (code && hasKey(key)) return t(key, params ?? undefined);
+  return fallback;
+}
 
 const POLL_MS = 2_000;
 const nf = new Intl.NumberFormat("en-US");
@@ -60,6 +73,9 @@ function FindingCard({ f }: { f: GraphifyFinding }) {
   const Icon = warn ? TriangleAlert : CircleCheck;
   const color = warn ? "var(--status-reviewing)" : "var(--status-working)";
   const d = f.detail;
+  const codes = f as GraphifyFinding & FindingCodes;
+  const title = findingText(codes.title_code, codes.params, f.title);
+  const recommendation = findingText(codes.recommendation_code, codes.params, d.recommendation);
   const hasBody = d.source_file || d.community_name || d.backend_communities || d.cross_boundary_edges != null
     || (d.neighbors_by_relation && d.neighbors_by_relation.length > 0) || d.recommendation;
   return (
@@ -73,26 +89,26 @@ function FindingCard({ f }: { f: GraphifyFinding }) {
         onClick={() => setOpen((v) => !v)}
       >
         <Icon size={18} style={{ color, flexShrink: 0 }} aria-hidden="true" />
-        <span className="card-title" style={{ flex: 1, textAlign: "left" }}>{f.title}</span>
-        {f.degree != null && <span className="xs muted">{f.degree} connections</span>}
+        <span className="card-title" style={{ flex: 1, textAlign: "left" }}>{title}</span>
+        {f.degree != null && <span className="xs muted">{t(f.degree === 1 ? "insights.graphify.connectionOne" : "insights.graphify.connections", { n: f.degree })}</span>}
         <ChevronDown size={16} style={{ transform: open ? "rotate(180deg)" : undefined, transition: "transform var(--dur-fast)" }} aria-hidden="true" />
       </button>
       {open && hasBody && (
         <div id={`finding-${f.id}-body`} className="card-body" role="region" style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-          {d.source_file && <div className="xs"><span className="muted">File:</span> <span className="mono-12">{d.source_file}</span></div>}
-          {d.community_name && <div className="xs"><span className="muted">Community:</span> {d.community_name}</div>}
+          {d.source_file && <div className="xs"><span className="muted">{t("insights.graphify.file")}</span> <span className="mono-12">{d.source_file}</span></div>}
+          {d.community_name && <div className="xs"><span className="muted">{t("insights.graphify.community")}</span> {d.community_name}</div>}
           {d.backend_communities && (
-            <div className="xs"><span className="muted">Backend communities:</span> {d.backend_communities.join(", ") || "—"}</div>
+            <div className="xs"><span className="muted">{t("insights.graphify.backendCommunities")}</span> {d.backend_communities.join(", ") || "—"}</div>
           )}
           {d.cross_boundary_edges != null && (
-            <div className="xs"><span className="muted">Cross-boundary edges (api|tests ↔ src):</span> {d.cross_boundary_edges}</div>
+            <div className="xs"><span className="muted">{t("insights.graphify.crossEdges")}</span> {d.cross_boundary_edges}</div>
           )}
           {d.neighbors_by_relation && d.neighbors_by_relation.length > 0 && (
             <div className="xs">
-              <span className="muted">Top relations:</span> {d.neighbors_by_relation.map((r) => `${r.relation} (${r.count})`).join(", ")}
+              <span className="muted">{t("insights.graphify.topRelations")}</span> {d.neighbors_by_relation.map((r) => `${r.relation} (${r.count})`).join(", ")}
             </div>
           )}
-          {d.recommendation && <div className="xs" style={{ marginTop: 4 }}>{d.recommendation}</div>}
+          {recommendation && <div className="xs" style={{ marginTop: 4 }}>{recommendation}</div>}
         </div>
       )}
     </div>
@@ -127,13 +143,13 @@ export default function Graphify() {
       void refetch(endpoints.graphifyStats);
       void refetch(endpoints.graphifyTopNodes);
       void refetch(endpoints.graphifyFindings);
-      setUpdatedAnnouncement("Graph diperbarui");
-      const t = window.setTimeout(() => setUpdatedAnnouncement(null), 4_000);
-      return () => window.clearTimeout(t);
+      setUpdatedAnnouncement(t("insights.graphify.graphUpdated"));
+      const timer = window.setTimeout(() => setUpdatedAnnouncement(null), 4_000);
+      return () => window.clearTimeout(timer);
     }
     if (job.status === "failed") {
       setJobId(null);
-      setJobError(job.log_tail.slice(-5).join("\n") || "Update gagal — lihat log server.");
+      setJobError(job.log_tail.slice(-5).join("\n") || t("insights.graphify.updateFailedLog"));
     }
   }, [jobApi.data, jobId]);
 
@@ -169,11 +185,11 @@ export default function Graphify() {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const blob = await res.blob();
       const url = URL.createObjectURL(new Blob([blob], { type: "text/html" }));
-      if (!win) throw new Error("Pop-up diblokir oleh browser");
+      if (!win) throw new Error(t("insights.graphify.popupBlocked"));
       win.location.href = url;
     } catch (e) {
       win?.close();
-      setOpenGraphError(`Gagal membuka graph: ${(e as Error).message}. Periksa pop-up blocker.`);
+      setOpenGraphError(t("insights.graphify.openFailed", { error: (e as Error).message }));
     } finally {
       setOpeningGraph(false);
     }
@@ -206,22 +222,22 @@ export default function Graphify() {
   return (
     <div className="stack">
       <div className="page-head">
-        <span className="muted">Peta arsitektur codebase mission-control-v2</span>
+        <span className="muted">{t("insights.graphify.subtitle")}</span>
         <span className="spacer" />
         {d && (
           <>
             <span className="freshness" title={absolute(d.last_updated)}>
-              <Clock size={12} aria-hidden="true" /> Updated {relative(d.last_updated, now)}
+              <Clock size={12} aria-hidden="true" /> {t("insights.graphify.updatedAgo", { when: relative(d.last_updated, now) })}
             </span>
             <span className="freshness">
               <Tag size={12} aria-hidden="true" /> graphify v{d.graphify_version ?? "?"}
             </span>
             <span
               className={`freshness${d.stale ? " stale" : ""}`}
-              title={d.stale ? "Graph dibangun dari commit lama — jalankan Update Graph" : (d.built_at_commit ?? undefined)}
+              title={d.stale ? t("insights.graphify.staleTitle") : (d.built_at_commit ?? undefined)}
             >
               {d.stale ? <TriangleAlert size={12} aria-hidden="true" /> : <GitBranch size={12} aria-hidden="true" />}
-              {(d.built_at_commit ?? "????????").slice(0, 8)}{d.stale ? " · stale" : ""}
+              {(d.built_at_commit ?? "????????").slice(0, 8)}{d.stale ? t("insights.graphify.staleSuffix") : ""}
             </span>
           </>
         )}
@@ -229,12 +245,12 @@ export default function Graphify() {
           className="btn btn-primary"
           disabled={updating}
           aria-busy={updating}
-          title={updating ? "Update sedang berjalan oleh proses lain" : undefined}
+          title={updating ? t("insights.graphify.updateRunning") : undefined}
           onClick={handleUpdate}
         >
           {updating
-            ? <><Loader size={16} className="spin-1s" aria-hidden="true" /> Updating…</>
-            : <><RefreshCw size={16} aria-hidden="true" /> Update Graph</>}
+            ? <><Loader size={16} className="spin-1s" aria-hidden="true" /> {t("insights.graphify.updating")}</>
+            : <><RefreshCw size={16} aria-hidden="true" /> {t("insights.graphify.updateGraph")}</>}
         </button>
       </div>
 
@@ -242,9 +258,9 @@ export default function Graphify() {
         <div className="error-panel" role="alert">
           <TriangleAlert size={18} aria-hidden="true" />
           <div style={{ flex: 1, minWidth: 0 }}>
-            <div className="semibold">Update Graph gagal</div>
+            <div className="semibold">{t("insights.graphify.updateFailed")}</div>
             <pre>{jobError}</pre>
-            <button className="btn btn-secondary" onClick={handleUpdate}>Retry</button>
+            <button className="btn btn-secondary" onClick={handleUpdate}>{t("insights.graphify.retry")}</button>
           </div>
         </div>
       )}
@@ -255,54 +271,54 @@ export default function Graphify() {
         {notFound ? (
           <EmptyState
             icon={<Network size={48} aria-hidden="true" />}
-            title="Belum ada knowledge graph"
-            body="Jalankan Update Graph untuk menganalisis codebase pertama kali. Proses berjalan di latar belakang dan bisa memakan waktu beberapa menit."
+            title={t("insights.graphify.emptyTitle")}
+            body={t("insights.graphify.emptyBody")}
             cli="graphify update ."
           />
         ) : loadErrored ? (
-          <ErrorPanel what="data graph" error={stats.error} onRetry={() => refetch(endpoints.graphifyStats)} />
+          <ErrorPanel what={t("insights.graphify.errorWhatGraph")} error={stats.error} onRetry={() => refetch(endpoints.graphifyStats)} />
         ) : (
           <div className="stack">
-            <section className="tiles graphify-tiles" aria-label="Key numbers">
+            <section className="tiles graphify-tiles" aria-label={t("insights.graphify.keyNumbers")}>
               <div className="card tile">
-                <div className="tile-label-row">Total Nodes <Network size={16} aria-hidden="true" /></div>
+                <div className="tile-label-row">{t("insights.graphify.totalNodes")} <Network size={16} aria-hidden="true" /></div>
                 {stats.loading ? <Skeleton w={64} h={28} /> : <div className="tile-num">{nf.format(d?.total_nodes ?? 0)}</div>}
               </div>
               <div className="card tile">
-                <div className="tile-label-row">Total Edges <Share2 size={16} aria-hidden="true" /></div>
+                <div className="tile-label-row">{t("insights.graphify.totalEdges")} <Share2 size={16} aria-hidden="true" /></div>
                 {stats.loading ? <Skeleton w={64} h={28} /> : <div className="tile-num">{nf.format(d?.total_edges ?? 0)}</div>}
               </div>
               <div className="card tile">
-                <div className="tile-label-row">Communities <Layers size={16} aria-hidden="true" /></div>
+                <div className="tile-label-row">{t("insights.graphify.communities")} <Layers size={16} aria-hidden="true" /></div>
                 {stats.loading ? <Skeleton w={64} h={28} /> : <div className="tile-num">{nf.format(d?.communities ?? 0)}</div>}
               </div>
               <div className={`card tile${cyclesOk ? "" : " alert"}`}>
-                <div className="tile-label-row">Import Cycles <GitFork size={16} aria-hidden="true" /></div>
+                <div className="tile-label-row">{t("insights.graphify.importCycles")} <GitFork size={16} aria-hidden="true" /></div>
                 {stats.loading ? <Skeleton w={64} h={28} /> : (
                   <>
                     <div className="tile-num" style={cyclesOk ? { color: "var(--status-working)" } : undefined}>{d?.import_cycles ?? 0}</div>
                     {cyclesOk ? (
-                      <div className="tile-ctx"><CircleCheck size={12} aria-hidden="true" /> No cycles detected</div>
+                      <div className="tile-ctx"><CircleCheck size={12} aria-hidden="true" /> {t("insights.graphify.noCycles")}</div>
                     ) : (
-                      <div className="tile-ctx alert"><TriangleAlert size={12} aria-hidden="true" /> {d?.import_cycles} cycle(s) detected</div>
+                      <div className="tile-ctx alert"><TriangleAlert size={12} aria-hidden="true" /> {t("insights.graphify.cyclesDetected", { n: d?.import_cycles })}</div>
                     )}
                   </>
                 )}
               </div>
             </section>
 
-            <section className="section" aria-label="Key findings">
-              <div className="eyebrow">Key Findings</div>
+            <section className="section" aria-label={t("insights.graphify.keyFindingsAria")}>
+              <div className="eyebrow">{t("insights.graphify.keyFindings")}</div>
               <div className="stack" style={{ gap: 12 }}>
                 {findings.loading ? (
                   [0, 1, 2].map((i) => (
                     <div key={i} className="card">
-                      <div className="card-head"><span className="card-title muted">Loading…</span></div>
+                      <div className="card-head"><span className="card-title muted">{t("insights.graphify.loading")}</span></div>
                       <div className="card-body"><Skeleton h={56} /></div>
                     </div>
                   ))
                 ) : findings.error ? (
-                  <ErrorPanel what="findings" error={findings.error} onRetry={() => refetch(endpoints.graphifyFindings)} />
+                  <ErrorPanel what={t("insights.graphify.errorWhatFindings")} error={findings.error} onRetry={() => refetch(endpoints.graphifyFindings)} />
                 ) : (
                   (findings.data?.findings ?? []).map((f) => <FindingCard key={f.id} f={f} />)
                 )}
@@ -311,23 +327,23 @@ export default function Graphify() {
 
             <div className="card">
               <div className="card-head">
-                <span className="card-title">Top Nodes</span>
+                <span className="card-title">{t("insights.graphify.topNodes")}</span>
                 <span className="count-pill">{topNodes.data?.nodes.length ?? 0}</span>
               </div>
               <div className="card-body">
                 {topNodes.loading ? <Skeleton h={320} /> : topNodes.error ? (
-                  <ErrorPanel what="top nodes" error={topNodes.error} onRetry={() => refetch(endpoints.graphifyTopNodes)} />
+                  <ErrorPanel what={t("insights.graphify.errorWhatTopNodes")} error={topNodes.error} onRetry={() => refetch(endpoints.graphifyTopNodes)} />
                 ) : sortedRows.length === 0 ? (
-                  <EmptyState title="Tidak ada node" body="graph.json belum berisi data. Jalankan Update Graph." />
+                  <EmptyState title={t("insights.graphify.noNodes")} body={t("insights.graphify.noNodesBody")} />
                 ) : (
                   <div style={{ overflowX: "auto" }}>
                     <table className="simple">
                       <thead>
                         <tr>
-                          <SortableTh label="Name" active={sortKey === "label"} dir={sortDir} onClick={() => toggleSort("label")} />
-                          <SortableTh label="Degree" active={sortKey === "degree"} dir={sortDir} onClick={() => toggleSort("degree")} align="right" />
-                          <SortableTh label="Community" active={sortKey === "community_name"} dir={sortDir} onClick={() => toggleSort("community_name")} />
-                          <SortableTh label="Type" active={sortKey === "type"} dir={sortDir} onClick={() => toggleSort("type")} />
+                          <SortableTh label={t("insights.graphify.colName")} active={sortKey === "label"} dir={sortDir} onClick={() => toggleSort("label")} />
+                          <SortableTh label={t("insights.graphify.colDegree")} active={sortKey === "degree"} dir={sortDir} onClick={() => toggleSort("degree")} align="right" />
+                          <SortableTh label={t("insights.graphify.colCommunity")} active={sortKey === "community_name"} dir={sortDir} onClick={() => toggleSort("community_name")} />
+                          <SortableTh label={t("insights.graphify.colType")} active={sortKey === "type"} dir={sortDir} onClick={() => toggleSort("type")} />
                         </tr>
                       </thead>
                       <tbody>
@@ -355,8 +371,8 @@ export default function Graphify() {
                 onClick={openGraph}
               >
                 {openingGraph
-                  ? <><Loader size={18} className="spin-1s" aria-hidden="true" /> Membuka…</>
-                  : <><ExternalLink size={18} aria-hidden="true" /> Buka Interactive Graph</>}
+                  ? <><Loader size={18} className="spin-1s" aria-hidden="true" /> {t("insights.graphify.opening")}</>
+                  : <><ExternalLink size={18} aria-hidden="true" /> {t("insights.graphify.openGraph")}</>}
               </button>
               {openGraphError && <div className="xs" style={{ color: "var(--outcome-failed)", marginTop: 6 }}>{openGraphError}</div>}
             </div>

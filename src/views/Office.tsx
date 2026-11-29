@@ -17,16 +17,18 @@ import { relative, useNow } from "../lib/time";
 import { CLAUDE_AGENT_ID, OPENCODE_AGENT_ID, OfficeScene3D, STATUS, webglAvailable, type AgentStatus, type OpenCodeState, type Preset } from "../office/OfficeScene3D";
 import { MODE_KEY, readMode, readTod, readVisual, store, TOD_KEY, VISUAL_KEY, type TimeOfDay, type VisualPrefs } from "../office/palettes";
 import { identity, rosterIndex } from "../theme/agents";
+import { t, type TKey } from "../i18n";
 
-const FLOORS: { p: Preset; label: string; title: string }[] = [
-  { p: 1, label: "Lantai 1", title: "Lantai 1: Ruang Kerja (bekerja / offline), Ruang Meeting (review), Lobby" },
-  { p: 2, label: "Lantai 2", title: "Lantai 2: Perpustakaan & Lounge, Coffee Corner (idle)" },
-  { p: 3, label: "Lantai 3", title: "Lantai 3: Ruang Game, Tempat Istirahat (istirahat), Balkon" },
-  { p: 4, label: "Atap", title: "Atap: panel surya & taman atap" },
-  { p: "all", label: "Semua", title: "Seluruh gedung" },
-  { p: "x", label: "Pisah lantai", title: "Pisahkan lantai secara vertikal" },
+// Dictionary keys (translated at render time, never at module load).
+const FLOORS: { p: Preset; label: TKey; title: TKey }[] = [
+  { p: 1, label: "office.floor.f1", title: "office.floor.f1Title" },
+  { p: 2, label: "office.floor.f2", title: "office.floor.f2Title" },
+  { p: 3, label: "office.floor.f3", title: "office.floor.f3Title" },
+  { p: 4, label: "office.floor.roof", title: "office.floor.roofTitle" },
+  { p: "all", label: "office.floor.all", title: "office.floor.allTitle" },
+  { p: "x", label: "office.floor.split", title: "office.floor.splitTitle" },
 ];
-const STYLES = [{ v: 1, label: "Style 1" }, { v: 2, label: "Style 2" }, { v: 3, label: "Style 3" }] as const;
+const STYLES = [{ v: 1 }, { v: 2 }, { v: 3 }] as const;
 
 // OpenClaw team: the Agents view cards have no per-agent colour, so these are picked from the
 // reference's SHIRTS palette, chosen to stay distinct from the Hermes + Claude colours.
@@ -49,23 +51,23 @@ function officeStatus(s: OfficeState): AgentStatus {
 }
 function openclawStatus(a: OpenClawAgent, now: number): AgentStatus {
   if (a.is_running) return "working";
-  const t = a.last_run_at ? Date.parse(a.last_run_at) : NaN;
-  return !isNaN(t) && now - t < OPENCLAW_RECENT_MS ? "break" : "idle";
+  const ts = a.last_run_at ? Date.parse(a.last_run_at) : NaN;
+  return !isNaN(ts) && now - ts < OPENCLAW_RECENT_MS ? "break" : "idle";
 }
-const ZONE: Record<AgentStatus, string> = {
-  working: "Lantai 1 · Ruang Kerja", meeting: "Lantai 1 · Ruang Meeting Utama", waiting: "Lantai 1 · Lobby",
-  idle: "Lantai 2 · Perpustakaan & Lounge / Coffee Corner", break: "Lantai 3 · Ruang Game / Tempat Istirahat",
-  offline: "Lantai 1 · Ruang Kerja (meja sendiri, redup)", error: "Lantai 1 · Ruang Kerja (status tidak diketahui)",
+const ZONE: Record<AgentStatus, TKey> = {
+  working: "office.zone.working", meeting: "office.zone.meeting", waiting: "office.zone.waiting",
+  idle: "office.zone.idle", break: "office.zone.break",
+  offline: "office.zone.offline", error: "office.zone.error",
 };
 const toolStatus = (s: ToolState | undefined): AgentStatus => (s === "working" ? "working" : s === "idle" ? "idle" : "offline");
 /** OpenCode entry of GET /api/agents/tools (state is working|standby|offline; anything else → unknown). */
 const OPC_STATES: readonly OpenCodeState[] = ["working", "standby", "offline"];
-const OPC_LABEL: Record<OpenCodeState, string> = { working: "Bekerja", standby: "Standby", offline: "Offline", unknown: "Tidak diketahui" };
+const OPC_LABEL: Record<OpenCodeState, TKey> = { working: "office.opc.working", standby: "office.opc.standby", offline: "office.opc.offline", unknown: "office.opc.unknown" };
 function openCodeTool(tools: { name: string; state: string; detail: string | null }[] | undefined): { state: OpenCodeState; detail: string } {
-  const t = tools?.find((x) => x.name === "OpenCode");
-  if (!t) return { state: "unknown", detail: tools ? "OpenCode tidak ada di /api/agents/tools" : "Memuat status OpenCode…" };
-  const state = (OPC_STATES as readonly string[]).includes(t.state) ? (t.state as OpenCodeState) : "unknown";
-  return { state, detail: t.detail ?? "" };
+  const tool = tools?.find((x) => x.name === "OpenCode");
+  if (!tool) return { state: "unknown", detail: t(tools ? "office.opc.missing" : "office.opc.loading") };
+  const state = (OPC_STATES as readonly string[]).includes(tool.state) ? (tool.state as OpenCodeState) : "unknown";
+  return { state, detail: tool.detail ?? "" };
 }
 const hermesTask = (a: OfficeAgent) => a.current_task?.title || a.last_activity || null;
 const known = (v: string) => (v === "Not Available" ? null : v);
@@ -135,8 +137,8 @@ export default function Office() {
   useEffect(() => {
     if (!popOpen) return;
     const onDown = (e: PointerEvent) => {
-      const t = e.target as Node;
-      if (!popRef.current?.contains(t) && !popBtn.current?.contains(t)) setPopOpen(false);
+      const target = e.target as Node;
+      if (!popRef.current?.contains(target) && !popBtn.current?.contains(target)) setPopOpen(false);
     };
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setPopOpen(false); };
     document.addEventListener("pointerdown", onDown); document.addEventListener("keydown", onKey);
@@ -182,7 +184,7 @@ export default function Office() {
           color: OPENCLAW_COLOR[a.name] ?? OPENCLAW_FALLBACK[i % OPENCLAW_FALLBACK.length],
           desk: oi >= 0 ? 5 + oi : undefined,
           lastActive: a.last_run_at,
-          reason: a.error ?? (a.is_running ? "OpenClaw: sedang berjalan" : `OpenClaw gateway ${a.gateway_status}`),
+          reason: a.error ?? (a.is_running ? t("office.oc.running") : t("office.oc.gateway", { status: a.gateway_status })),
         });
         ids.push(ocId(a.name));
       });
@@ -197,107 +199,107 @@ export default function Office() {
     setParams({ focus: null }, true);
   }, [ready, focusParam]);
 
-  const initError = !gl ? "WebGL is not available in this browser" : sceneError;
+  const initError = !gl ? t("office.fallback.noWebgl") : sceneError;
   if (initError) {
     const rows = [
       ...[...(data?.agents ?? [])].sort((a, b) => rosterIndex(a.name) - rosterIndex(b.name)).map((a) => ({
-        key: a.name, name: a.display_name || identity(a.name).displayName, zone: ZONE[officeStatus(a.state)],
+        key: a.name, name: a.display_name || identity(a.name).displayName, zone: t(ZONE[officeStatus(a.state)]),
         badge: <StatusBadge status={officeBadge(a.state)} />, reason: a.state_reason,
       })),
       ...(data ? [{
-        key: CLAUDE_AGENT_ID, name: "Claude Code CLI", zone: ZONE[toolStatus(data.claude_tool?.state)],
+        key: CLAUDE_AGENT_ID, name: "Claude Code CLI", zone: t(ZONE[toolStatus(data.claude_tool?.state)]),
         badge: <StatusBadge status={toolBadge(data.claude_tool?.state)} />, reason: data.claude_tool?.detail ?? "–",
       }, {
-        key: OPENCODE_AGENT_ID, name: "OpenCode", zone: "Lantai 2 · Area Kerja Agen",
-        badge: <span className="xs">{OPC_LABEL[opc.state]}</span>, reason: opc.detail || "–",
+        key: OPENCODE_AGENT_ID, name: "OpenCode", zone: t("office.zone.opencode"),
+        badge: <span className="xs">{t(OPC_LABEL[opc.state])}</span>, reason: opc.detail || "–",
       }] : []),
       ...(ocData?.agents ?? []).map((a) => {
         const st = openclawStatus(a, now);
-        return { key: ocId(a.name), name: `${a.display_name} (OpenClaw)`, zone: ZONE[st], badge: <span className="xs">{STATUS[st].label}</span>, reason: a.error ?? "–" };
+        return { key: ocId(a.name), name: `${a.display_name} (OpenClaw)`, zone: t(ZONE[st]), badge: <span className="xs">{t(STATUS[st].labelKey)}</span>, reason: a.error ?? "–" };
       }),
     ];
     return (
       <div className="webgl-fallback stack">
-        <ErrorPanel what="the office view" error={new Error(initError)} />
+        <ErrorPanel what={t("office.fallback.what")} error={new Error(initError)} />
         <div className="card" style={{ overflow: "hidden" }}>
           <table className="simple">
-            <thead><tr><th>Agent</th><th>Zone</th><th>Status</th><th>Reason</th></tr></thead>
+            <thead><tr><th>{t("office.fallback.colAgent")}</th><th>{t("office.fallback.colZone")}</th><th>{t("office.fallback.colStatus")}</th><th>{t("office.fallback.colReason")}</th></tr></thead>
             <tbody>
               {rows.map((r) => (
                 <tr key={r.key}><td>{r.name}</td><td>{r.zone}</td><td>{r.badge}</td><td className="xs secondary">{r.reason}</td></tr>
               ))}
             </tbody>
           </table>
-          {!data && <p className="sm muted" style={{ padding: 16 }}>{office.error ? office.error.message : "Loading office state…"}</p>}
+          {!data && <p className="sm muted" style={{ padding: 16 }}>{office.error ? office.error.message : t("office.fallback.loading")}</p>}
         </div>
       </div>
     );
   }
 
-  const errors = [office.error && `Office: ${office.error.message}`, oc.error && `OpenClaw: ${oc.error.message}`].filter(Boolean);
+  const errors = [office.error && t("office.err.office", { msg: office.error.message }), oc.error && `OpenClaw: ${oc.error.message}`].filter(Boolean);
   return (
     <div className="office" data-style={visual.style}>
       <div className="office-frame">
         <div ref={host} className={`office-canvas${ready ? " ready" : ""}`} />
-        <div className="ov ov-tl th-bar" role="toolbar" aria-label="Kontrol tampilan">
-          <select className="th-sel" aria-label="Pilih gaya tampilan" title="Gaya tampilan" value={visual.style}
+        <div className="ov ov-tl th-bar" role="toolbar" aria-label={t("office.tb.aria")}>
+          <select className="th-sel" aria-label={t("office.tb.styleAria")} title={t("office.tb.styleTitle")} value={visual.style}
             onChange={(e) => setVisual("style", Number(e.target.value) as VisualPrefs["style"])}>
-            {STYLES.map((o) => <option key={o.v} value={o.v}>{o.label}</option>)}
+            {STYLES.map((o) => <option key={o.v} value={o.v}>{t("office.style.n", { n: o.v })}</option>)}
           </select>
           <span className="ov-sep" aria-hidden="true" />
-          <div className="segmented" role="radiogroup" aria-label="Time of day">
-            <button className="icon tod-day" role="radio" aria-checked={tod === "day"} aria-pressed={tod === "day"} aria-label="Day" title="Mode siang"
+          <div className="segmented" role="radiogroup" aria-label={t("office.tb.todAria")}>
+            <button className="icon tod-day" role="radio" aria-checked={tod === "day"} aria-pressed={tod === "day"} aria-label={t("office.tb.day")} title={t("office.tb.dayTitle")}
               onClick={() => chooseTod("day")}><Sun size={16} /></button>
-            <button className="icon tod-night" role="radio" aria-checked={tod === "night"} aria-pressed={tod === "night"} aria-label="Night" title="Mode malam"
+            <button className="icon tod-night" role="radio" aria-checked={tod === "night"} aria-pressed={tod === "night"} aria-label={t("office.tb.night")} title={t("office.tb.nightTitle")}
               onClick={() => chooseTod("night")}><Moon size={16} /></button>
           </div>
           <span className="ov-sep" aria-hidden="true" />
-          <div className="segmented" role="group" aria-label="Pilih lantai">
+          <div className="segmented" role="group" aria-label={t("office.tb.floorsAria")}>
             {FLOORS.map(({ p, label, title }) => (
-              <button key={String(p)} aria-pressed={preset === p} title={title} onClick={() => { setPreset(p); scene.current?.preset(p); }}>{label}</button>
+              <button key={String(p)} aria-pressed={preset === p} title={t(title)} onClick={() => { setPreset(p); scene.current?.preset(p); }}>{t(label)}</button>
             ))}
           </div>
           <span className="ov-sep" aria-hidden="true" />
           <div className="segmented">
-            <button ref={popBtn} className="icon" aria-pressed={popOpen} aria-expanded={popOpen} aria-controls="th-visual-pop" aria-label="Pengaturan visual" title="Pengaturan visual"
+            <button ref={popBtn} className="icon" aria-pressed={popOpen} aria-expanded={popOpen} aria-controls="th-visual-pop" aria-label={t("office.tb.visual")} title={t("office.tb.visual")}
               onClick={() => setPopOpen(!popOpen)}><SlidersHorizontal size={16} /></button>
-            <button className="icon" aria-pressed={visual.labels} aria-label="Label ruang" title="Tampilkan/sembunyikan label ruang"
+            <button className="icon" aria-pressed={visual.labels} aria-label={t("office.tb.labels")} title={t("office.tb.labelsTitle")}
               onClick={() => setVisual("labels", !visual.labels)}><Tag size={16} /></button>
-            <button className="icon" aria-pressed={rotate} aria-label="Putar otomatis" title="Putar otomatis"
+            <button className="icon" aria-pressed={rotate} aria-label={t("office.tb.rotate")} title={t("office.tb.rotate")}
               onClick={() => { setRotate(!rotate); scene.current?.setAutoRotate(!rotate); }}><RotateCw size={16} /></button>
-            <button className="icon" aria-label="Reset kamera" title="Kembali ke sudut awal"
+            <button className="icon" aria-label={t("office.tb.reset")} title={t("office.tb.resetTitle")}
               onClick={() => scene.current?.resetCamera()}><House size={16} /></button>
           </div>
         </div>
         {popOpen && (
-          <div ref={popRef} id="th-visual-pop" className="ov th-pop" role="dialog" aria-label="Pengaturan visual">
-            <p className="th-pop-t">Tampilan</p>
-            <label className="th-chk"><input type="radio" name="th-scope" checked={visual.scope === "all"} onChange={() => setVisual("scope", "all")} /> Tampilkan semua ornamen</label>
-            <label className="th-chk"><input type="radio" name="th-scope" checked={visual.scope === "building"} onChange={() => setVisual("scope", "building")} /> Hanya gedung kantor</label>
+          <div ref={popRef} id="th-visual-pop" className="ov th-pop" role="dialog" aria-label={t("office.tb.visual")}>
+            <p className="th-pop-t">{t("office.pop.display")}</p>
+            <label className="th-chk"><input type="radio" name="th-scope" checked={visual.scope === "all"} onChange={() => setVisual("scope", "all")} /> {t("office.pop.allOrnaments")}</label>
+            <label className="th-chk"><input type="radio" name="th-scope" checked={visual.scope === "building"} onChange={() => setVisual("scope", "building")} /> {t("office.pop.buildingOnly")}</label>
             <div className="th-pop-sep" />
-            <p className="th-pop-t">Cuaca</p>
-            {([["clear", "Cerah"], ["rain", "Hujan"], ["snow", "Salju"]] as const).map(([w, l]) => (
-              <label key={w} className="th-chk"><input type="radio" name="th-weather" checked={visual.weather === w} onChange={() => setVisual("weather", w)} /> {l}</label>
+            <p className="th-pop-t">{t("office.pop.weather")}</p>
+            {([["clear", "office.pop.clear"], ["rain", "office.pop.rain"], ["snow", "office.pop.snow"]] as const).map(([w, l]) => (
+              <label key={w} className="th-chk"><input type="radio" name="th-weather" checked={visual.weather === w} onChange={() => setVisual("weather", w)} /> {t(l)}</label>
             ))}
             <div className="th-pop-sep" />
-            <p className="th-pop-t">Lainnya</p>
-            <label className="th-chk"><input type="checkbox" checked={visual.clouds} onChange={(e) => setVisual("clouds", e.target.checked)} /> Tampilkan awan</label>
-            <label className="th-chk"><input type="checkbox" checked={visual.low} onChange={(e) => setVisual("low", e.target.checked)} /> Tembok rendah</label>
-            <label className="th-chk"><input type="checkbox" checked={visual.wood} onChange={(e) => setVisual("wood", e.target.checked)} /> Lantai kayu</label>
-            <label className="th-chk"><input type="checkbox" checked={visual.vendors} onChange={(e) => setVisual("vendors", e.target.checked)} /> Tampilkan pedagang kaki lima</label>
+            <p className="th-pop-t">{t("office.pop.other")}</p>
+            <label className="th-chk"><input type="checkbox" checked={visual.clouds} onChange={(e) => setVisual("clouds", e.target.checked)} /> {t("office.pop.clouds")}</label>
+            <label className="th-chk"><input type="checkbox" checked={visual.low} onChange={(e) => setVisual("low", e.target.checked)} /> {t("office.pop.lowWalls")}</label>
+            <label className="th-chk"><input type="checkbox" checked={visual.wood} onChange={(e) => setVisual("wood", e.target.checked)} /> {t("office.pop.wood")}</label>
+            <label className="th-chk"><input type="checkbox" checked={visual.vendors} onChange={(e) => setVisual("vendors", e.target.checked)} /> {t("office.pop.vendors")}</label>
           </div>
         )}
         <div className="ov ov-bl th-brand">
           <b>AGENT OFFICE</b>
-          <span title="Seret untuk memutar · gulir untuk zoom · klik kanan untuk menggeser · klik agent untuk detail">Kantor virtual 3D · klik agent untuk detail</span>
+          <span title={t("office.foot.hintTitle")}>{t("office.foot.hint")}</span>
           <span className="tabular th-state">
-            {office.updatedAt ? `State updated ${relative(office.updatedAt, now)} · every 5s` : "Loading state…"}
+            {office.updatedAt ? t("office.foot.state", { ago: relative(office.updatedAt, now) }) : t("office.foot.loading")}
           </span>
           {errors.map((e) => <span key={e} className="xs" style={{ color: "var(--outcome-failed)" }}>{e}</span>)}
         </div>
         <div className="th-zoom">
-          <button className="ov" aria-label="Perbesar" title="Perbesar" onClick={() => scene.current?.zoom(0.75)}><Plus size={18} /></button>
-          <button className="ov" aria-label="Perkecil" title="Perkecil" onClick={() => scene.current?.zoom(1.33)}><Minus size={18} /></button>
+          <button className="ov" aria-label={t("office.tb.zoomIn")} title={t("office.tb.zoomIn")} onClick={() => scene.current?.zoom(0.75)}><Plus size={18} /></button>
+          <button className="ov" aria-label={t("office.tb.zoomOut")} title={t("office.tb.zoomOut")} onClick={() => scene.current?.zoom(1.33)}><Minus size={18} /></button>
         </div>
       </div>
     </div>

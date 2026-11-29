@@ -6,14 +6,14 @@
 //   - antenna: short and curved (agents have a straight stalk + coloured status lamp)
 //   - clothes: neutral grey (#888888 / #999999) instead of the agent's colour
 //   - size: 0.85x the agent model
-// The receptionist (Lantai 1 lobby desk) is a NAC too: female, navy blazer, seated with a light idle (turn / nod).
+// The receptionist (floor 1 lobby desk) is a NAC too: female, navy blazer, seated with a light idle (turn / nod).
 //
 // Layout (floor-plan px, see townhall.ts wx/wz): 46 NACs + receptionist
-//   Lantai 1 Ruang Kerja 5 · Lantai 2 Area Kerja Agen (orbs) 4 + Area Kolaborasi/Training/Library/Coffee 5
-//   Lobby 4 · outside 9 · corridors/stairs 3 · Lantai 3 4
-//   Area Olahraga (belakang gedung, site group, see townhall.ts "===== sports area =====") 12:
-//     tenis 2 (rally berhadapan + bola bebas), basket 4 (half-court 2v2 + dribble/jump shot),
-//     badminton 2 (rally + kok bebas), kolam 4 (2 berenang + 2 duduk di pinggir deck)
+//   floor 1 work area 5 · floor 2 agent work area (orbs) 4 + collaboration/training/library/coffee 5
+//   Lobby 4 · outside 9 · corridors/stairs 3 · floor 3 4
+//   Sports area (behind the building, site group, see townhall.ts "===== sports area =====") 12:
+//     tennis 2 (facing rally + loose ball), basketball 4 (half-court 2v2 + dribble/jump shot),
+//     badminton 2 (rally + loose shuttlecock), pool 4 (2 swimming + 2 sitting on the deck edge)
 // Paths are short straight lanes inside open floor area (no wall crossings); walkers pace slowly and pause at the ends.
 // Sports NAC are built/animated separately below (court/net/hoop/pool props already exist in townhall.ts; this
 // file only adds the people + their held/free props - per the sports-NAC brief + design spec of 2026-11-23). Each zone's update() runs off its own LOCAL clock that advances only while dt > 0 (never the
@@ -35,13 +35,13 @@ interface NacSpec { where: 0 | 1 | 2 | 3; a: [number, number]; b?: [number, numb
 
 /** 0 = outdoor site group, 1/2/3 = floor group. y defaults to FT (slab top) inside, 0 outside. */
 const SPECS: NacSpec[] = [
-  // Lantai 1 - Ruang Kerja (desk rows at x 1566 / 1788)
+  // floor 1 - work area (desk rows at x 1566 / 1788)
   { where: 1, a: [1650, 360], b: [1650, 760] },
   { where: 1, a: [1705, 745], b: [1705, 390], long: true },
   { where: 1, a: [1620, 487], face: "W" },            // chatting behind a west-row desk
   { where: 1, a: [1730, 562], face: "E", long: true }, // looking at an east-row screen
   { where: 1, a: [1690, 752], face: "S" },            // at the water dispenser
-  // Lantai 2 - Area Kerja Agen, around the Claude / OpenCode orbs
+  // floor 2 - agent work area, around the Claude / OpenCode orbs
   { where: 2, a: [690, 795], b: [1290, 795] },
   { where: 2, a: [1290, 595], b: [690, 595], long: true },
   { where: 2, a: [580, 875], face: "N" },             // watching the orbs
@@ -66,13 +66,13 @@ const SPECS: NacSpec[] = [
   { where: 0, a: [1190, 180], face: "S", y: 0.04 },
   { where: 0, a: [1700, 250], face: "W", y: 0.04 },
   { where: 0, a: [850, 210], y: 0.04, sit: true },
-  // Lantai 2: 5 more NAC around the collaboration/training/library/coffee areas (keep clear of CTO/COO + orbs)
+  // floor 2: 5 more NAC around the collaboration/training/library/coffee areas (keep clear of CTO/COO + orbs)
   { where: 2, a: [1480, 560], b: [1480, 700] },
   { where: 2, a: [1650, 540], face: "S" },            // facing the collaboration table
   { where: 2, a: [1480, 1010], b: [1700, 1010], long: true },
   { where: 2, a: [520, 1160], b: [850, 1160] },
   { where: 2, a: [700, 1600], face: "S" },            // Coffee Corner
-  // Lantai 3: 4 NAC (avoid the break spots: Tempat Istirahat, Ruang Game)
+  // floor 3: 4 NAC (avoid the break spots: rest area, game room)
   { where: 3, a: [620, 650], b: [620, 860] },
   { where: 3, a: [1100, 372], face: "S" },            // on the Balkon
   { where: 3, a: [1650, 650], b: [1650, 760], long: true },
@@ -308,7 +308,7 @@ export function createNACs(th: TownHall): NacCrowd {
           const bx = q <= 0.5 ? lerp(handX, hoopX, q / 0.5) : lerp(hoopX, handX, (q - 0.5) / 0.5);
           const bz = q <= 0.5 ? lerp(handZ, hoopZ, q / 0.5) : lerp(hoopZ, handZ, (q - 0.5) / 0.5);
           ball.position.set(bx, HAND_H + (hoopY + 0.3 - HAND_H) * jump4, bz);
-        } else { // normal dribble: bola memantul tangan<->lantai, |sin| (design spec 4)
+        } else { // normal dribble: ball bounces hand<->floor, |sin| (design spec 4)
           handler.body.position.y = 0; handler.armR.rotation.x = -0.3;
           const bounce = Math.abs(Math.sin(clock * 3));
           ball.position.set(handX, groundY + (HAND_H - groundY) * bounce, handZ);
@@ -377,7 +377,7 @@ export function createNACs(th: TownHall): NacCrowd {
     buildPoolSitter(850, -2190, SPORT_LIGHT[0], SKINS[0], HAIRS[2]),
     buildPoolSitter(1150, -2190, SPORT_LIGHT[1], SKINS[1], HAIRS[3]),
   ];
-  const SPORTS_NAC_COUNT = 12; // 2 tenis + 4 basket + 2 badminton + 4 kolam
+  const SPORTS_NAC_COUNT = 12; // 2 tennis + 4 basketball + 2 badminton + 4 pool
 
   const v = new THREE.Vector2();
   function step(n: Nac, dt: number, t: number) {

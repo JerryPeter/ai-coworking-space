@@ -5,6 +5,7 @@ import { CronJobDrawerHost } from "./components/CronList";
 import { AppShell } from "./components/layout/AppShell";
 import { TokenForm } from "./components/layout/TokenForm";
 import { Skeleton } from "./components/ui/States";
+import { useLocale } from "./i18n";
 import { useRoute } from "./lib/router";
 import { useSubtitleValue } from "./lib/subtitle";
 import { useTeamConfig } from "./theme/useTeamConfig";
@@ -29,15 +30,17 @@ export default function App() {
   const [hadToken, setHadToken] = useState(!!token);
   useEffect(() => { if (token) setHadToken(true); }, [token]);
   const teamReady = useTeamConfig(token);
+  // Re-render on locale change; `key` remounts the shell so non-React parts (3D office labels) are rebuilt too.
+  const locale = useLocale();
 
-  if (!token) return <TokenForm expired={hadToken} />;
+  if (!token) return <TokenForm key={locale} expired={hadToken} />;
   // Roster (names/colors/avatars/desks/Workflow) must be applied before any view reads identity().
   if (!teamReady) {
     return <AppShell subtitle={subtitle}><div style={{ padding: 24 }}><Skeleton h={480} r={12} /></div></AppShell>;
   }
 
   return (
-    <AppShell subtitle={subtitle}>
+    <AppShell key={locale} subtitle={subtitle}>
       {view === "dashboard" && <Dashboard />}
       {view === "agents" && <Agents />}
       {view === "tasks" && <TaskBoard />}

@@ -33,5 +33,8 @@ OPENCLAW_HOME: Path = Path(os.getenv("MISSION_CONTROL_V2_OPENCLAW_ROOT", str(Pat
 _agents_cfg = os.getenv("MISSION_CONTROL_V2_AGENTS_CONFIG", "").strip()
 AGENTS_CONFIG_PATH: Path | None = Path(_agents_cfg).expanduser() if _agents_cfg else None
 
+# Optional UI language ("en" | "id"). Overrides the "locale" key of the agents config; unset -> config, else "en".
+LOCALE: str = os.getenv("MISSION_CONTROL_V2_LOCALE", "").strip().lower()
+
 # Production frontend (Vite build output). Served at / only if it exists.
 FRONTEND_DIST: Path = PROJECT_ROOT / "dist"

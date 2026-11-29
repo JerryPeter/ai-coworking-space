@@ -117,17 +117,18 @@ Each entry in `agents` maps one Hermes profile name (`id`) to its look:
 }
 ```
 
-- `office.desk`: Lantai 1 desk 0-12. Desks 4 (Claude CLI), 5-8 (OpenClaw) and 10 (OpenCode) are
+- `office.desk`: floor-1 desk 0-12. Desks 4 (Claude CLI), 5-8 (OpenClaw) and 10 (OpenCode) are
   reserved. Without a desk, an agent takes the first free one.
-- `office.seat`: `"coo"` or `"cto"` gives the agent a private Lantai 2 room while it is working
+- `office.seat`: `"coo"` or `"cto"` gives the agent a private floor-2 room while it is working
   (one agent per seat). `office.figure: "cat"` swaps the voxel person for a cat-eared figure.
 - `avatar`: optional 8x8 pixel map; without it a generic face in the agent's color is drawn.
 - `workflow.flows`: the Workflow tabs. Each flow is a list of stages, each stage a list of
   `{ "agent": "<profile>" | "claude_cli" | null, "desc": "..." }` nodes (`null` = the user).
-  Every node links to every node of the next stage. `workflow.delegation` fills the "Delegasi" table under the diagram.
+  Every node links to every node of the next stage. `workflow.delegation` fills the "Delegation" table under the diagram.
 - `fallbackPalette`: colors for profiles that are not listed.
+- `locale`: UI language, `"en"` (default) or `"id"` (Bahasa Indonesia). See [Language](#language).
 
-Top-level keys you leave out (`agents`, `fallbackPalette`, `workflow`) are taken from the
+Top-level keys you leave out (`agents`, `fallbackPalette`, `workflow`, `locale`) are taken from the
 example file. Invalid values are skipped and reported in the `warnings` field of `/api/team`
 (and in the browser console). Profiles that are not listed still appear everywhere, using the
 profile name, a color from `fallbackPalette` and a generic avatar.
@@ -218,6 +219,27 @@ All settings live in `.env` (see `.env.example`):
 | `BIND_PORT` | Port for the API and the built frontend (default 8742). |
 | `MISSION_CONTROL_V2_HERMES_ROOT` | Optional. Hermes data root (default `~/.hermes`). `$HERMES_HOME` is intentionally ignored. |
 | `MISSION_CONTROL_V2_OPENCLAW_ROOT` | Optional. OpenClaw data root (default `~/.openclaw`). |
+| `MISSION_CONTROL_V2_AGENTS_CONFIG` | Optional. Path to your own agent roster JSON (see [Customizing the agent roster](#customizing-the-agent-roster)). |
+| `MISSION_CONTROL_V2_LOCALE` | Optional. UI language, `en` or `id`. Overrides the `locale` key of the roster config. |
+
+### Language
+
+The UI is in English by default. Bahasa Indonesia (`id`) is also available (partial: some labels
+are still English). Pick the language
+for an installation in either place (no rebuild needed, reload the browser):
+
+- `"locale": "id"` at the top level of `config/agents.local.json` (or your
+  `MISSION_CONTROL_V2_AGENTS_CONFIG` file), or
+- `MISSION_CONTROL_V2_LOCALE=id` in `.env` (wins over the config file; restart the server).
+
+The active value is returned by `GET /api/team` (`locale`, `locale_source`). The language button in
+the top bar switches the language for the current browser only (stored in `localStorage`); choosing
+the server's language again removes that override. Dates and times follow the active language
+(`en-GB` / `id-ID` formats).
+
+UI text lives in `src/i18n/dict/*.ts`, one file per area. Each file has an `en` object (the key set)
+and an `id` object that must translate every key; TypeScript fails the build when a key is missing.
+Roster names, roles and Workflow text come from the config file and are not translated.
 
 ### Low-memory hosts
 

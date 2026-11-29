@@ -471,7 +471,7 @@ desk/seat/figure and the Workflow diagram. Not Hermes data: the roster is read f
 2. `config/agents.local.json` (per installation, git-ignored)
 3. `config/agents.example.json` (committed generic roster)
 
-An override replaces the example per top-level key (`agents`, `fallbackPalette`, `workflow`); missing
+An override replaces the example per top-level key (`agents`, `fallbackPalette`, `workflow`, `locale`); missing
 keys keep the example's value. Invalid entries are dropped and listed in `warnings` (never a 5xx); an
 unreadable override falls back to the example (`source: "example"` + a warning).
 
@@ -479,6 +479,8 @@ unreadable override falls back to the example (`source: "example"` + a warning).
 interface TeamResponse {
   source: "env" | "local" | "example";
   file: string;                        // file name only (no absolute path)
+  locale: "en" | "id";                 // UI language (default "en"), see below
+  locale_source: "env" | "config" | "default";
   agents: {
     id: ProfileName;
     displayName: string; shortName: string; role: string;   // role "Not Available" if unset
@@ -505,6 +507,60 @@ assigns those deterministically: profiles in sorted order, each starting at
 an earlier fallback (reused only once the palette is exhausted). `fnv1a` = 32-bit FNV-1a over UTF-16
 code units, the same function in `api/sources/team.py` and `src/theme/agents.ts` (the frontend uses
 the plain hash for a profile that appears before the next `/api/team` load).
+
+`locale` is the UI language: `$MISSION_CONTROL_V2_LOCALE` if set to a supported value (`locale_source:
+"env"`), else the top-level `"locale"` of the merged config (`"config"`), else `"en"` (`"default"`).
+Unsupported values fall back to `"en"` with a warning. The frontend applies it before rendering; a
+per-browser choice from the language button in the top bar (localStorage `mc.locale`) takes precedence.
+
+## 12b. `GET /api/usage/summary`, `GET /api/usage/limits`
+
+Auth: yes. Token/cost usage (`api/sources/usage.py`). Human-readable text fields are **English**; next to
+each one the server sends a stable **code** the frontend translates when its dictionary knows it
+(`insights.code.<code>`), otherwise it shows the text as-is. Codes are additive; no field was removed.
+
+```ts
+// /api/usage/summary (excerpt)
+opencode: { available: boolean; provider: string | null; model: string | null; source: string; error: string | null;
+            cost_available: false;
+            note: string;                      // "OpenCode keeps no usage log; cost is not tracked."
+            note_code: "opencode_no_usage_log" };
+
+// /api/usage/limits (cached 60s)
+interface UsageLimits {
+  claude: { provider: string; windows: { label: string; used_percent: number | null; remaining_percent: number;
+                                         resets_at: string | null }[];
+            available: boolean;
+            unavailable_reason: string | null;   // "Failed to fetch", or the reason reported by `hermes usage --json`
+            unavailable_code: string | null };   // "claude_fetch_failed" | code from hermes if it sends one | null
+  opencode: { available: false;
+              unavailable_reason: string;        // "OpenCode keeps no readable limit data"
+              unavailable_code: "opencode_no_limits" };
+}
+```
+
+## 12c. `GET /api/graphify/{stats,top-nodes,findings}`, `POST /api/graphify/update`
+
+Auth: yes. Knowledge-graph page (`api/sources/graphify.py`). 404 = graph.json not generated yet. Each
+finding's `title` and `detail.recommendation` are **English** text; for translation the server adds
+`title_code` / `recommendation_code` (dictionary key `insights.finding.<code>`) and `params` (placeholder
+values for both). Unknown code -> the frontend shows the English text.
+
+```ts
+interface GraphifyFinding {
+  id: "createtownhall-hub" | "officescene3d-hub" | "backend-architecture";
+  title: string;                       // English, e.g. "OfficeScene3D — 42 connections, critical hub"
+  title_code: string;                  // createtownhall_hub_title | officescene3d_hub_title | hub_not_found_title
+                                       // | backend_separated_title | backend_mixed_title
+  recommendation_code: string;         // same stems with _rec
+  params: { degree?: number; label?: string; cross?: number; cycles?: number };
+  status: "warning" | "ok";
+  degree: number | null;
+  detail: { recommendation?: string; source_file?: string; community_name?: string; /* ... */ };
+}
+```
+Update job statuses (`queued | running | succeeded | failed`) are codes; `log_tail` is raw graphify CLI output
+(English, never translated).
 
 ## 13. Not in the API yet (gaps vs. the design spec)
 

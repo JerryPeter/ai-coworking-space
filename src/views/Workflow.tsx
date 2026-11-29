@@ -7,6 +7,7 @@ import { Fragment, useId, useState } from "react";
 import type { CSSProperties } from "react";
 import { Check } from "lucide-react";
 import { identity, color, subtle, getWorkflow, type Flow, type FlowNode } from "../theme/agents";
+import { t } from "../i18n";
 
 // A flow is a sequence of stages; every node of a stage links to every node of the next stage
 // (this models both branches, e.g. lead -> {developer, designer}, and merges, e.g. {developer, designer} -> Claude).
@@ -16,11 +17,11 @@ import { identity, color, subtle, getWorkflow, type Flow, type FlowNode } from "
 const slot = (i: number, n: number) => `${((2 * i + 1) / (2 * n)) * 100}%`;
 const nodeColor = (id: string | null) => (id === null ? "var(--text-muted)" : color(id));
 const nodeSubtle = (id: string | null) => (id === null ? "transparent" : subtle(id));
-const nodeName = (id: string | null) => (id === null ? "User" : identity(id).shortName);
+const nodeName = (id: string | null) => (id === null ? t("insights.workflow.user") : identity(id).shortName);
 const coordinatorName = () => identity("default").shortName;
 
-/** Node state (spec: aktif / selesai / pending). This diagram has no live execution-status feed yet,
- *  so every real agent/tool renders "aktif" (the team is always available) and the user is neutral.
+/** Node state (spec: active / done / pending). This diagram has no live execution-status feed yet,
+ *  so every real agent/tool renders "active" (the team is always available) and the user is neutral.
  *  `--done`/`--pending` styling is implemented and ready to wire up once real step-status data exists. */
 type NodeState = "user" | "active" | "done" | "pending";
 const nodeState = (id: string | null): NodeState => (id === null ? "user" : "active");
@@ -102,17 +103,17 @@ export default function WorkflowView() {
   const [sel, setSel] = useState(flows[0]?.key ?? "");
   const flow = flows.find((f) => f.key === sel) ?? flows[0];
   const headers = delegation.headers
-    ?? [`${coordinatorName()} tidak mengerjakan langsung`, `${coordinatorName()} mendelegasikan ke tim`];
+    ?? [t("insights.workflow.headerNotDirect", { name: coordinatorName() }), t("insights.workflow.headerDelegates", { name: coordinatorName() })];
   return (
     <div className="stack">
       <div className="section">
-        <div className="eyebrow">Workflow</div>
-        <h1 className="wf-title">Alur Kerja Tim AI Agent Control Center</h1>
+        <div className="eyebrow">{t("insights.workflow.eyebrow")}</div>
+        <h1 className="wf-title">{t("insights.workflow.title")}</h1>
       </div>
       {flow ? (
         <section className="section">
           <div className="wf-tabs-row">
-            <div className="segmented" role="group" aria-label="Pilih alur">
+            <div className="segmented" role="group" aria-label={t("insights.workflow.chooseFlow")}>
               {flows.map((f) => (
                 <button key={f.key} type="button" aria-pressed={f.key === flow.key} onClick={() => setSel(f.key)}>{f.label}</button>
               ))}
@@ -127,13 +128,13 @@ export default function WorkflowView() {
       ) : (
         <section className="section">
           <div className="card wf-card">
-            <p className="secondary">Belum ada alur. Tambahkan <code>workflow.flows</code> di config agent (lihat README).</p>
+            <p className="secondary">{t("insights.workflow.emptyBefore")}<code>workflow.flows</code>{t("insights.workflow.emptyAfter")}</p>
           </div>
         </section>
       )}
       {delegation.rows.length > 0 && (
         <section className="section">
-          <div className="eyebrow">Delegasi</div>
+          <div className="eyebrow">{t("insights.workflow.delegation")}</div>
           <div className="card wf-card">
             <div className="wf-table-wrap">
               <table className="wf-table">

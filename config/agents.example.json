@@ -1,5 +1,6 @@
 {
   "$comment": "Default (generic) agent roster, committed. To customize: copy to config/agents.local.json (git-ignored) or point MISSION_CONTROL_V2_AGENTS_CONFIG at your own file. Top-level keys in the local file replace the ones here; missing keys fall back to this file. See README 'Customizing the agent roster'.",
+  "locale": "en",
   "agents": [
     {
       "id": "default", "displayName": "Coordinator", "shortName": "Coordinator", "role": "Lead Agent / Coordinator",
@@ -77,42 +78,42 @@
   ],
   "workflow": {
     "flows": [
-      { "key": "teknis", "label": "Teknis", "title": "Request Teknis / Aplikasi", "stages": [
-        [{ "agent": null, "desc": "Mengajukan request teknis atau aplikasi" }],
-        [{ "agent": "default", "desc": "Koordinasi & keputusan produk" }],
-        [{ "agent": "engineering_lead", "desc": "Perencanaan teknis & brief" }],
-        [{ "agent": "developer", "desc": "Implementasi kode" }, { "agent": "designer", "desc": "Desain & review visual" }],
-        [{ "agent": "claude_cli", "desc": "Eksekusi kode, build, test" }]
+      { "key": "engineering", "label": "Engineering", "title": "Engineering / App Request", "stages": [
+        [{ "agent": null, "desc": "Submits an engineering or app request" }],
+        [{ "agent": "default", "desc": "Coordination & product decisions" }],
+        [{ "agent": "engineering_lead", "desc": "Technical planning & brief" }],
+        [{ "agent": "developer", "desc": "Code implementation" }, { "agent": "designer", "desc": "Design & visual review" }],
+        [{ "agent": "claude_cli", "desc": "Code execution, build, test" }]
       ] },
-      { "key": "video", "label": "Video", "title": "Request Video", "stages": [
-        [{ "agent": null, "desc": "Mengajukan request video" }],
-        [{ "agent": "default", "desc": "Koordinasi & keputusan" }],
-        [{ "agent": "creative_lead", "desc": "Konsep konten, riset, brief kreatif" }],
-        [{ "agent": "video_editor", "desc": "Produksi video, editing, render" }],
+      { "key": "video", "label": "Video", "title": "Video Request", "stages": [
+        [{ "agent": null, "desc": "Submits a video request" }],
+        [{ "agent": "default", "desc": "Coordination & decisions" }],
+        [{ "agent": "creative_lead", "desc": "Content concept, research, creative brief" }],
+        [{ "agent": "video_editor", "desc": "Video production, editing, render" }],
         [{ "agent": "claude_cli", "desc": "Render & build" }]
       ] },
-      { "key": "riset", "label": "Riset", "title": "Riset / Data", "stages": [
-        [{ "agent": null, "desc": "Mengajukan riset atau permintaan data" }],
-        [{ "agent": "default", "desc": "Ditangani langsung atau melalui Engineering Lead" }]
+      { "key": "research", "label": "Research", "title": "Research / Data", "stages": [
+        [{ "agent": null, "desc": "Submits a research or data request" }],
+        [{ "agent": "default", "desc": "Handled directly or via the Engineering Lead" }]
       ] },
-      { "key": "keamanan", "label": "Keamanan", "title": "Audit & Insiden Keamanan", "stages": [
-        [{ "agent": null, "desc": "Melaporkan insiden atau meminta audit keamanan" }],
-        [{ "agent": "default", "desc": "Koordinasi & eskalasi keputusan" }],
-        [{ "agent": "security", "desc": "Audit risiko, investigasi & kontrol keamanan" }],
-        [{ "agent": "engineering_lead", "desc": "Hardening & perbaikan teknis" }],
-        [{ "agent": "claude_cli", "desc": "Patch kode, verifikasi & test" }]
+      { "key": "security", "label": "Security", "title": "Security Audit & Incidents", "stages": [
+        [{ "agent": null, "desc": "Reports an incident or requests a security audit" }],
+        [{ "agent": "default", "desc": "Coordination & decision escalation" }],
+        [{ "agent": "security", "desc": "Risk audit, investigation & security controls" }],
+        [{ "agent": "engineering_lead", "desc": "Hardening & technical fixes" }],
+        [{ "agent": "claude_cli", "desc": "Code patches, verification & tests" }]
       ] }
     ],
     "delegation": {
-      "headers": ["Coordinator tidak mengerjakan langsung", "Coordinator mendelegasikan ke tim"],
+      "headers": ["The Coordinator does not do this directly", "The Coordinator delegates to"],
       "rows": [
-        ["Menulis kode", "Developer (via Engineering Lead)"],
-        ["Desain UI / review visual", "Designer"],
-        ["Arsitektur & brief teknis", "Engineering Lead"],
-        ["Audit keamanan, risiko & kepatuhan", "Security Lead"],
-        ["Konsep konten, riset & brief kreatif", "Creative Lead"],
-        ["Editing & render video", "Video Editor"],
-        ["Build, test & eksekusi kode", "Claude Code CLI"]
+        ["Writing code", "Developer (via Engineering Lead)"],
+        ["UI design / visual review", "Designer"],
+        ["Architecture & technical briefs", "Engineering Lead"],
+        ["Security audits, risk & compliance", "Security Lead"],
+        ["Content concepts, research & creative briefs", "Creative Lead"],
+        ["Video editing & rendering", "Video Editor"],
+        ["Build, test & code execution", "Claude Code CLI"]
       ]
     }
   }

@@ -20,7 +20,7 @@ export interface AgentIdentity {
   /** Fixed 3D-office desk (0..12). Claude CLI = 4, OpenClaw = 5..8 and OpenCode = 10 are reserved;
    *  agents without a desk take the first free one. */
   desk?: number;
-  /** Personal Lantai 2 seat while working ("coo" | "cto"), see OfficeScene3D SEATS. */
+  /** Personal floor-2 seat while working ("coo" | "cto"), see OfficeScene3D SEATS. */
   seat?: string;
   /** Special 3D figure ("cat"), see OfficeScene3D buildAgent. */
   figure?: string;
@@ -45,7 +45,11 @@ export interface TeamConfig {
   /** Server-assigned colors for existing profiles not in `agents` (collision-avoiding; GET /api/team only). */
   fallbacks?: Record<string, TeamColor>;
 }
-export interface TeamResponse extends TeamConfig { source: string; file: string; warnings: string[] }
+export interface TeamResponse extends TeamConfig {
+  source: string; file: string; warnings: string[];
+  /** UI language configured on the server: "en" (default) | "id". */
+  locale?: string;
+}
 
 export const CLAUDE_ID = "claude_cli";
 

@@ -8,7 +8,7 @@ Resolution order (first match wins):
   2. config/agents.local.json            - per-installation override (git-ignored)
   3. config/agents.example.json          - the committed, generic default roster
 
-The override is merged onto the example per top-level key ("agents", "fallbackPalette", "workflow"):
+The override is merged onto the example per top-level key ("agents", "fallbackPalette", "workflow", "locale"):
 a key present in the override replaces the example's value; a missing key keeps the example's.
 Every value is validated and normalized here, because the frontend injects colors into CSS and
 renders the strings: invalid entries are dropped and reported in `warnings` (never a 500).
@@ -25,11 +25,13 @@ from api import config
 EXAMPLE_PATH: Path = config.PROJECT_ROOT / "config" / "agents.example.json"
 LOCAL_PATH: Path = config.PROJECT_ROOT / "config" / "agents.local.json"
 
-SEATS = ("coo", "cto")          # Lantai 2 private rooms with a workstation (src/office/OfficeScene3D.ts SEATS)
+SEATS = ("coo", "cto")          # floor-2 private rooms with a workstation (src/office/OfficeScene3D.ts SEATS)
 FIGURES = ("cat",)              # special 3D figures (src/office/OfficeScene3D.ts buildAgent)
 DESK_MAX = 12                   # 13 tracked desks, 0..12; 4 = Claude CLI, 5..8 = OpenClaw, 10 = OpenCode (reserved)
 TOOL_IDS = ("claude_cli",)      # non-profile ids a Workflow node may reference
 DEFAULT_PALETTE = [{"dark": "#94A3B8", "light": "#475569"}]
+LOCALES = ("en", "id")          # UI languages (src/i18n); keep in sync with LOCALES there
+DEFAULT_LOCALE = "en"
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 _HEX = re.compile(r"^#[0-9A-Fa-f]{6}$")
@@ -166,7 +168,7 @@ def load_team() -> dict:
             warnings.append(f"override ignored, using the example roster: {err}")
             source = "example"
         else:
-            merged.update({k: v for k, v in over.items() if k in ("agents", "fallbackPalette", "workflow")})
+            merged.update({k: v for k, v in over.items() if k in ("agents", "fallbackPalette", "workflow", "locale")})
 
     agents, seen, seats = [], set(), set()
     for i, raw in enumerate(merged.get("agents") or []):
@@ -185,14 +187,31 @@ def load_team() -> dict:
         seen.add(a["id"])
         agents.append(a)
     palette = [c for c in (_color(c) for c in merged.get("fallbackPalette") or []) if c] or DEFAULT_PALETTE
+    locale, locale_source = _locale(merged.get("locale"), warnings)
     return {
         "source": source,               # "env" | "local" | "example"
         "file": path.name if path is not None and source != "example" else EXAMPLE_PATH.name,
+        "locale": locale,               # UI language: "en" | "id"
+        "locale_source": locale_source,  # "env" | "config" | "default"
         "agents": agents,
         "fallbackPalette": palette,
         "workflow": _workflow(merged.get("workflow"), warnings),
         "warnings": warnings,
     }
+
+
+def _locale(raw, warnings: list) -> tuple[str, str]:
+    """UI locale: $MISSION_CONTROL_V2_LOCALE, else the config's top-level "locale", else "en"."""
+    env = config.LOCALE
+    if env:
+        if env in LOCALES:
+            return env, "env"
+        warnings.append(f"MISSION_CONTROL_V2_LOCALE must be one of {list(LOCALES)}, ignored")
+    if raw is not None:
+        if isinstance(raw, str) and raw.strip().lower() in LOCALES:
+            return raw.strip().lower(), "config"
+        warnings.append(f"locale must be one of {list(LOCALES)}, using {DEFAULT_LOCALE!r}")
+    return DEFAULT_LOCALE, "default"
 
 
 def fallback_index(profile: str, n: int) -> int:

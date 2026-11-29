@@ -63,7 +63,7 @@ def _load_graph() -> dict:
 
 
 def _node_type(node: dict) -> str:
-    """class|function|module|external|concept|rationale|other (brief 'Fakta kode' derivation)."""
+    """class|function|module|external|concept|rationale|other (derivation per the brief's 'code facts' section)."""
     if node.get("_callable_class"):
         return "class"
     if node.get("_callable"):
@@ -176,20 +176,28 @@ def _neighbors_by_relation(links: list[dict], node_id: str, top: int = 5) -> lis
     return [{"relation": rel, "count": n} for rel, n in ranked]
 
 
-def _hub_finding(finding_id: str, title_tpl: str, label: str, recommendation: str, g: dict) -> dict:
-    """createTownHall()/OfficeScene3D cards: degree read dynamically, never hardcoded (CTO notes #2)."""
+def _hub_finding(finding_id: str, code: str, title_tpl: str, label: str, recommendation: str, g: dict) -> dict:
+    """createTownHall()/OfficeScene3D cards: degree read dynamically, never hardcoded (CTO notes #2).
+
+    `title`/`detail.recommendation` are English text; `title_code`/`recommendation_code` + `params`
+    let the frontend render a translated version (dictionary key insights.finding.<code>)."""
     nodes_by_id, degree = g["nodes_by_id"], g["degree"]
     node = _find_node_by_label(nodes_by_id, label)
     if node is None:
         return {
             "id": finding_id, "title": f"{label} — not found in graph.json", "status": "warning",
+            "title_code": "hub_not_found_title", "recommendation_code": "hub_not_found_rec",
+            "params": {"label": label},
             "degree": None, "detail": {"recommendation": "Node not found; run Update Graph and retry."},
         }
     d = degree.get(node["id"], 0)
     return {
         "id": finding_id,
         "title": title_tpl.format(degree=d),
-        "status": "warning",  # CTO notes #2: always warning for the two hub cards, not netral Info
+        "title_code": f"{code}_title",
+        "recommendation_code": f"{code}_rec",
+        "params": {"degree": d},
+        "status": "warning",  # CTO notes #2: always warning for the two hub cards, not a neutral Info
         "degree": d,
         "detail": {
             "source_file": node.get("source_file"),
@@ -236,9 +244,13 @@ def _backend_architecture_finding(g: dict) -> dict:
 
     cycles, _lines = _parse_cycles(_read_report_text())
     ok = cycles == 0 and separated
+    code = "backend_separated" if ok else "backend_mixed"
     return {
         "id": "backend-architecture",
-        "title": "Arsitektur backend terpisah rapi" if ok else "Arsitektur backend bercampur dengan 3D scene",
+        "title": "Backend architecture is cleanly separated" if ok else "Backend architecture is mixed with the 3D scene",
+        "title_code": f"{code}_title",
+        "recommendation_code": f"{code}_rec",
+        "params": {"cross": cross, "cycles": cycles},
         "status": "ok" if ok else "warning",
         "degree": None,
         "detail": {
@@ -246,9 +258,10 @@ def _backend_architecture_finding(g: dict) -> dict:
             "cross_boundary_edges": cross,
             "import_cycles": cycles,
             "recommendation": (
-                "Pertahankan batas ini: jangan import modul src/office/* langsung dari api/ atau sebaliknya."
+                "Keep this boundary: never import src/office/* modules directly from api/ or the other way round."
                 if ok else
-                f"Ada {cross} edge lintas batas api|tests <-> src/ dan/atau {cycles} import cycle — tinjau pemisahan backend/3D."
+                f"{cross} edges cross the api|tests <-> src/ boundary and/or {cycles} import cycle(s)"
+                " — review the backend/3D separation."
             ),
         },
     }
@@ -259,16 +272,18 @@ def findings() -> list[dict]:
     return [
         _hub_finding(
             "createtownhall-hub",
-            "createTownHall() — {degree} koneksi, kandidat refactor",
+            "createtownhall_hub",
+            "createTownHall() — {degree} connections, refactor candidate",
             "createTownHall()",
-            "Pertimbangkan memecah createTownHall() menjadi fungsi build*() yang lebih kecil untuk mengurangi coupling.",
+            "Consider splitting createTownHall() into smaller build*() functions to reduce coupling.",
             g,
         ),
         _hub_finding(
             "officescene3d-hub",
-            "OfficeScene3D — {degree} koneksi, titik pusat kritis",
+            "officescene3d_hub",
+            "OfficeScene3D — {degree} connections, critical hub",
             "OfficeScene3D",
-            "Perubahan pada OfficeScene3D berisiko tinggi; tambahkan test sebelum refactor besar.",
+            "Changes to OfficeScene3D are high-risk; add tests before any major refactor.",
             g,
         ),
         _backend_architecture_finding(g),

@@ -2,6 +2,7 @@
 // fields the API returned, and "unknown" stays null so the UI can say "Not Available".
 import type { CronJob, CronRun, OfficeState, Session, SessionsResponse, ToolState } from "../api/types";
 import type { BadgeStatus } from "../components/ui/StatusBadge";
+import { t } from "../i18n";
 import { identity } from "../theme/agents";
 import { startOfDay, toDate } from "./time";
 
@@ -45,11 +46,11 @@ export function humanSchedule(j: CronJob): string {
   const s = j.schedule;
   if (s?.kind === "interval" && typeof s.minutes === "number") {
     const m = s.minutes;
-    if (m % 1440 === 0) return m === 1440 ? "Every day" : `Every ${m / 1440} days`;
-    if (m % 60 === 0) return m === 60 ? "Every hour" : `Every ${m / 60} hours`;
-    return `Every ${m} min`;
+    if (m % 1440 === 0) return m === 1440 ? t("common.sched.everyDay") : t("common.sched.everyNDays", { n: m / 1440 });
+    if (m % 60 === 0) return m === 60 ? t("common.sched.everyHour") : t("common.sched.everyNHours", { n: m / 60 });
+    return t("common.sched.everyNMin", { n: m });
   }
-  return j.schedule_display ?? (typeof s?.display === "string" ? s.display : "Not Available");
+  return j.schedule_display ?? (typeof s?.display === "string" ? s.display : t("common.na"));
 }
 
 // ---------- agent / tool status vocabulary ----------
@@ -112,9 +113,9 @@ export function sessionDescription(s: Session): string {
   if (s.title) return s.title;
   if (s.display_name) return s.display_name;
   const src = s.source ?? "unknown";
-  const msgs = s.message_count != null ? `${s.message_count} messages` : "message count not available";
+  const msgs = s.message_count != null ? t("common.session.messages", { n: s.message_count }) : t("common.session.noMessageCount");
   const act = s.last_activity_description ? ` · ${s.last_activity_description}` : "";
-  return `${src} session · ${msgs}${act}`;
+  return t("common.session.desc", { source: src, messages: msgs, activity: act });
 }
 
 export function shortName(profile: string): string {

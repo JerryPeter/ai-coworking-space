@@ -1,4 +1,4 @@
-// Town Hall building + site, ported from the standalone "Town Hall AI Agent – Kantor Virtual 3D" HTML
+// Town Hall building + site, ported from the standalone "Town Hall AI Agent" (3D virtual office) HTML
 // reference (three@0.128 globals + DOM toolbar) to three@0.187 ES modules, wrapped in one factory.
 //
 // Port notes:
@@ -7,12 +7,13 @@
 //   colour management off while the scene lives, so hex colours / canvas textures match the r128 look).
 // - Room labels are CSS2DObjects (rendered by OfficeScene3D's CSS2DRenderer) instead of hand-projected divs.
 // - The reference's sample agents (AGENT_NAMES / agentAt) are NOT ported: Agent Control Center shows only real
-//   agents, placed by OfficeScene3D. The 13 "Ruang Kerja" workstations on Lantai 1 get their own screen
+//   agents, placed by OfficeScene3D. The 13 work-area workstations on floor 1 get their own screen
 //   material (deskScreens[]) so a desk lights up when a real agent works there.
 // - Ambient townsfolk (vendors, pedestrians, satpam) stay: they are scenery, not agents.
 // - The DOM toolbar is replaced by the methods on the returned TownHall object (driven by Office.tsx).
 import * as THREE from "three";
 import { CSS2DObject } from "three/examples/jsm/renderers/CSS2DRenderer.js";
+import { t as tr, type TKey } from "../i18n";
 
 export type FloorMode = 1 | 2 | 3 | 4 | "all" | "x";
 export type Weather = "clear" | "rain" | "snow";
@@ -51,11 +52,11 @@ export interface TownHall {
   site: THREE.Group;
   /** Target y of each floor group (animated towards by update()). */
   yTarget: Record<number, number>;
-  /** Screen materials of the 13 tracked Lantai 1 desks (0-4 west row, 5-10 east row, 11-12 manager rooms). */
+  /** Screen materials of the 13 tracked floor 1 desks (0-4 west row, 5-10 east row, 11-12 manager rooms). */
   deskScreens: THREE.MeshLambertMaterial[];
-  /** Ruang CTO (Lantai 2) desk: own screen material, desk lamp, and one PointLight (intensity 0 = off). Not part of deskScreens. */
+  /** CTO office (floor 2) desk: own screen material, desk lamp, and one PointLight (intensity 0 = off). Not part of deskScreens. */
   ctoDesk: { screen: THREE.MeshLambertMaterial; lamp: THREE.Group; light: THREE.PointLight };
-  /** Ruang COO (Lantai 2) desk = seat "coo" (team config office.seat): same structure as ctoDesk (intensity 0 = off). Not part of deskScreens. */
+  /** COO office (floor 2) desk = seat "coo" (team config office.seat): same structure as ctoDesk (intensity 0 = off). Not part of deskScreens. */
   cooDesk: { screen: THREE.MeshLambertMaterial; lamp: THREE.Group; light: THREE.PointLight };
   cornerLamps: THREE.PointLight[];
   labels: THLabel[];
@@ -194,8 +195,9 @@ export function createTownHall(scene: THREE.Scene, shadowSize = 4096): TownHall 
   /* ====== Labels ====== */
   const labels: THLabel[] = [];
   let CUR = 1;
-  function roomLabel(g: THREE.Object3D, text: string, px: number, py: number, h?: number) {
-    const el = document.createElement("div"); el.className = "lbl " + (CUR === 0 ? "site" : "room"); el.textContent = text;
+  /** Room/site label; `key` is translated here (the scene is built after the locale is applied). */
+  function roomLabel(g: THREE.Object3D, key: TKey, px: number, py: number, h?: number) {
+    const el = document.createElement("div"); el.className = "lbl " + (CUR === 0 ? "site" : "room"); el.textContent = tr(key);
     const o = new CSS2DObject(el); o.center.set(0.5, 1); o.position.set(wx(px), FT + (h || 2.3), wz(py)); g.add(o);
     labels.push({ obj: o, floor: CUR, kind: CUR === 0 ? "site" : "room" });
   }
@@ -899,7 +901,7 @@ export function createTownHall(scene: THREE.Scene, shadowSize = 4096): TownHall 
   scene.add(site, floors[1], floors[2], floors[3], floors[4]);
   const voidFloor = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.MeshLambertMaterial({ color: "#26282b" })); voidFloor.rotation.x = -Math.PI / 2; voidFloor.position.y = -0.02; voidFloor.receiveShadow = true; voidFloor.visible = false; scene.add(voidFloor);
 
-  /* ---------- LANTAI 1 ---------- */
+  /* ---------- FLOOR 1 ---------- */
   function buildL1(g: THREE.Group) {
     CUR = 1;
     slab(g, [[445, 303, 1808, 1068], [445, 1068, 1338, 1720], [1210, 1720, 1338, 1890]]);
@@ -997,16 +999,16 @@ export function createTownHall(scene: THREE.Scene, shadowSize = 4096): TownHall 
     put(g, FloorLamp(), 690, 1550); put(g, FloorLamp(), 470, 1705); put(g, FloorLamp(true), 1560, 320); put(g, FloorLamp(), 465, 1100); put(g, FloorLamp(), 1120, 1290);
     put(g, ArcLamp(), 955, 612, 90); put(g, ArcLamp(), 870, 1322, -45); put(g, FloorLamp(), 755, 1705); put(g, FloorLamp(true), 1790, 782); put(g, FloorLamp(), 1125, 1142);
     put(g, Dispenser(), 752, 1600, -90);
-    roomLabel(g, "Ruang Meeting Utama", 712, 470, 2.6); roomLabel(g, "Lounge & Ruang Tamu", 850, 840); roomLabel(g, "Pantry & Café", 1330, 600);
-    roomLabel(g, "Ruang Kerja", 1677, 560); roomLabel(g, "Ruang Manager", 1745, 860); roomLabel(g, "Ruang Manager 2", 1745, 1000);
-    roomLabel(g, "Toilet", 1410, 1015); roomLabel(g, "Toilet", 1545, 1015); roomLabel(g, "Ruang Staf", 545, 1060); roomLabel(g, "Ruang Staf", 545, 1250);
-    roomLabel(g, "Meeting Room Borland", 578, 1370); roomLabel(g, "Meeting Room Kylix", 578, 1500); roomLabel(g, "Meeting Room Niklaus Wirth", 590, 1642);
-    roomLabel(g, "Pojok Baca", 995, 1060); roomLabel(g, "Lounge", 1010, 1215); roomLabel(g, "Ruang Tamu VIP", 995, 1430);
-    roomLabel(g, "Lobby & Resepsionis", 950, 1630); roomLabel(g, "Gudang", 1275, 1410); roomLabel(g, "Toilet", 1275, 1640);
-    roomLabel(g, "Pos Satpam", 1275, 1805); roomLabel(g, "Tangga", 1303, 1160);
+    roomLabel(g, "office.room.meetingMain", 712, 470, 2.6); roomLabel(g, "office.room.loungeGuest", 850, 840); roomLabel(g, "office.room.pantryCafe", 1330, 600);
+    roomLabel(g, "office.room.work", 1677, 560); roomLabel(g, "office.room.manager", 1745, 860); roomLabel(g, "office.room.manager2", 1745, 1000);
+    roomLabel(g, "office.room.toilet", 1410, 1015); roomLabel(g, "office.room.toilet", 1545, 1015); roomLabel(g, "office.room.staff", 545, 1060); roomLabel(g, "office.room.staff", 545, 1250);
+    roomLabel(g, "office.room.meetingBorland", 578, 1370); roomLabel(g, "office.room.meetingKylix", 578, 1500); roomLabel(g, "office.room.meetingWirth", 590, 1642);
+    roomLabel(g, "office.room.readingCorner", 995, 1060); roomLabel(g, "office.room.lounge", 1010, 1215); roomLabel(g, "office.room.vip", 995, 1430);
+    roomLabel(g, "office.room.lobbyReception", 950, 1630); roomLabel(g, "office.room.storage", 1275, 1410); roomLabel(g, "office.room.toilet", 1275, 1640);
+    roomLabel(g, "office.room.security", 1275, 1805); roomLabel(g, "office.room.stairs", 1303, 1160);
   }
 
-  /* ---------- LANTAI 2 ---------- */
+  /* ---------- FLOOR 2 ---------- */
   function buildL2(g: THREE.Group) {
     CUR = 2;
     slab(g, [[445, 303, 1808, 1068], [445, 1068, 1270, 1720], [1270, 1240, 1338, 1720]]);
@@ -1039,8 +1041,8 @@ export function createTownHall(scene: THREE.Scene, shadowSize = 4096): TownHall 
     put(g, Workstation(false, ctoScreen), 1566, 405, 180);
     cooScreen = new THREE.MeshLambertMaterial({ color: "#1d2733", emissive: "#000000", emissiveIntensity: 0.9 });
     put(g, Workstation(false, cooScreen), 1725, 405, 180); put(g, Plant(0.8), 1505, 320); put(g, Plant(0.8), 1790, 320);
-    // ^ Ruang COO desk (1725, 405) = working seat "coo" (OfficeScene3D SEATS.coo)
-    // Ruang CTO desk lamp + its single PointLight (off by default; OfficeScene3D ctoFX drives intensity only)
+    // ^ COO office desk (1725, 405) = working seat "coo" (OfficeScene3D SEATS.coo)
+    // CTO office desk lamp + its single PointLight (off by default; OfficeScene3D ctoFX drives intensity only)
     ctoLampGroup = G();
     bx(ctoLampGroup, 0.08, 0.18, 0.08, "#c9a46a", 0, 0, 0);       // lamp body/stem
     bx(ctoLampGroup, 0.1, 0.03, 0.1, "#fff1cf", 0, 0.18, 0, false); // small warm cap on top
@@ -1048,7 +1050,7 @@ export function createTownHall(scene: THREE.Scene, shadowSize = 4096): TownHall 
     ctoLight = new THREE.PointLight("#ffd98a", 0, 2.5, 1.5);
     ctoLight.position.set(wx(1544), FT + 0.92, wz(408));
     g.add(ctoLight);
-    // Ruang COO desk lamp + its single PointLight (mirror of CTO, 22px west of desk centre; OfficeScene3D ctoFX drives intensity only)
+    // COO office desk lamp + its single PointLight (mirror of CTO, 22px west of desk centre; OfficeScene3D ctoFX drives intensity only)
     cooLampGroup = G();
     bx(cooLampGroup, 0.08, 0.18, 0.08, "#c9a46a", 0, 0, 0);
     bx(cooLampGroup, 0.1, 0.03, 0.1, "#fff1cf", 0, 0.18, 0, false);
@@ -1071,7 +1073,7 @@ export function createTownHall(scene: THREE.Scene, shadowSize = 4096): TownHall 
     put(g, Sofa(2.0, "#c9875a"), 1720, 700, 90); put(g, Plant(1), 1470, 540);
     // Floor-2 pantry
     put(g, Counter(4.0), 1335, 322, 180); put(g, Fridge(), 1460, 323, 180); put(g, IslandWhite(2.4, 0.9), 1335, 440); put(g, Dispenser(), 1470, 390, -90);
-    roomLabel(g, "Pantry", 1335, 400);
+    roomLabel(g, "office.room.pantry", 1335, 400);
     // Training room
     put(g, ProjScreen(3.0), 1798, 935, 90); put(g, Table(0.6, 1.6, "#f2efe9"), 1765, 935);
     [1470, 1570, 1670].forEach((x) => [880, 985].forEach((y) => { put(g, Table(0.6, 1.6, "#ece6da"), x, y); put(g, Chair(), x - 30, y - 20, -90); put(g, Chair(), x - 30, y + 20, -90); }));
@@ -1089,13 +1091,13 @@ export function createTownHall(scene: THREE.Scene, shadowSize = 4096): TownHall 
     put(g, FloorLamp(), 940, 1400); put(g, FloorLamp(true), 1795, 820); put(g, FloorLamp(), 465, 1128); put(g, FloorLamp(), 1325, 880);
     put(g, ArcLamp(), 462, 318, -90); put(g, FloorLamp(), 1320, 1590); put(g, FloorLamp(), 1395, 1050); put(g, ArcLamp(), 1500, 785, 90);
     put(g, Dispenser(), 640, 1048, 180); put(g, Dispenser(), 1320, 980, -90);
-    roomLabel(g, "Ruang CEO", 545, 430); roomLabel(g, "Meeting Room Delphi", 784, 389); roomLabel(g, "Meeting Room Pascal", 1045, 389);
-    roomLabel(g, "Toilet", 1123, 515); roomLabel(g, "Ruang CTO", 1566, 400); roomLabel(g, "Ruang COO", 1725, 400);
-    roomLabel(g, "Area Kerja Agen", 980, 800, 2.6); roomLabel(g, "Area Kolaborasi", 1600, 600); roomLabel(g, "Ruang Training", 1590, 935);
-    roomLabel(g, "Perpustakaan & Lounge", 720, 1250); roomLabel(g, "Coffee Corner", 760, 1600); roomLabel(g, "Tangga", 1303, 1160);
+    roomLabel(g, "office.room.ceo", 545, 430); roomLabel(g, "office.room.meetingDelphi", 784, 389); roomLabel(g, "office.room.meetingPascal", 1045, 389);
+    roomLabel(g, "office.room.toilet", 1123, 515); roomLabel(g, "office.room.cto", 1566, 400); roomLabel(g, "office.room.coo", 1725, 400);
+    roomLabel(g, "office.room.agentWork", 980, 800, 2.6); roomLabel(g, "office.room.collab", 1600, 600); roomLabel(g, "office.room.training", 1590, 935);
+    roomLabel(g, "office.room.libraryLounge", 720, 1250); roomLabel(g, "office.room.coffeeCorner", 760, 1600); roomLabel(g, "office.room.stairs", 1303, 1160);
   }
 
-  /* ---------- LANTAI 3 ---------- */
+  /* ---------- FLOOR 3 ---------- */
   function buildL3(g: THREE.Group) {
     CUR = 3;
     slab(g, [[445, 303, 1808, 1068], [445, 1068, 1270, 1720], [1270, 1240, 1338, 1720]]);
@@ -1156,15 +1158,15 @@ export function createTownHall(scene: THREE.Scene, shadowSize = 4096): TownHall 
     wall(g, 1205, 1530, 1205, 1720, { c: C.wallD, gaps: [[1645, 1700]] }); wall(g, 1205, 1530, 1338, 1530, { c: C.wallD });
     patch(g, 1205, 1530, 1338, 1720, "#b8bcc1");
     stairs(g, 1272, 1334, 1710, 1540, 1276);
-    roomLabel(g, "Tangga ke Atap", 1250, 1600);
+    roomLabel(g, "office.room.stairsRoof", 1250, 1600);
     [[560, 1017, 180], [960, 1017, 180], [760, 1502, 180], [1000, 1502, 180], [1800, 1000, 90], [453, 800, -90], [1330, 1150, 90], [1330, 1400, 90], [1600, 811, 180]].forEach((a) => put(g, Sconce(), a[0], a[1], a[2]));
     put(g, FloorLamp(true), 455, 1185); put(g, FloorLamp(), 1395, 1050); put(g, FloorLamp(), 1060, 880); put(g, FloorLamp(), 1080, 1490);
     put(g, ArcLamp(), 700, 1512, -90); put(g, FloorLamp(), 1050, 1700); put(g, FloorLamp(true), 1795, 1055); put(g, FloorLamp(), 1050, 1185); put(g, ArcLamp(), 1340, 600, 180);
     put(g, Dispenser(), 1640, 785, 180); put(g, Dispenser(), 1050, 990, 180); put(g, Dispenser(), 1318, 1480, -90);
-    roomLabel(g, "Balkon", 1125, 372, 1.6); roomLabel(g, "Sofa Baca", 850, 740); roomLabel(g, "Tempat Istirahat", 1230, 620);
-    roomLabel(g, "Pantry Lt. 3", 1680, 700); roomLabel(g, "Ruang Game", 1590, 935); roomLabel(g, "Kamar Tidur Bersama", 755, 1185);
-    roomLabel(g, "Kamar Mandi", 515, 1430); roomLabel(g, "Ruang Loker", 820, 1420); roomLabel(g, "Master Bedroom", 700, 1600);
-    roomLabel(g, "Kamar Tamu", 928, 1600); roomLabel(g, "Kamar Mandi", 515, 1650); roomLabel(g, "Koridor", 1200, 1450);
+    roomLabel(g, "office.room.balcony", 1125, 372, 1.6); roomLabel(g, "office.room.readingSofa", 850, 740); roomLabel(g, "office.room.rest", 1230, 620);
+    roomLabel(g, "office.room.pantryL3", 1680, 700); roomLabel(g, "office.room.game", 1590, 935); roomLabel(g, "office.room.sharedBedroom", 755, 1185);
+    roomLabel(g, "office.room.bathroom", 515, 1430); roomLabel(g, "office.room.locker", 820, 1420); roomLabel(g, "office.room.masterBedroom", 700, 1600);
+    roomLabel(g, "office.room.guestRoom", 928, 1600); roomLabel(g, "office.room.bathroom", 515, 1650); roomLabel(g, "office.room.corridor", 1200, 1450);
   }
 
   /* ---------- ROOF + SOLAR PANELS ---------- */
@@ -1188,7 +1190,7 @@ export function createTownHall(scene: THREE.Scene, shadowSize = 4096): TownHall 
     const ph: WallOpt = { h: 2.6, c: C.wallD, noLintel: 1 };
     wall(g, 1262, 1525, 1262, 1720, ph); wall(g, 1262, 1525, 1338, 1525, Object.assign({ gaps: [[1280, 1330]] }, ph)); wall(g, 1338, 1525, 1338, 1720, ph); wall(g, 1262, 1720, 1338, 1720, ph);
     bx(g, (1338 - 1262) * S + 0.3, 0.12, (1720 - 1525) * S + 0.3, "#2b2e31", wx(1300), FT + 2.6, wz(1622.5));
-    roomLabel(g, "Akses Tangga", 1300, 1500, 3.0);
+    roomLabel(g, "office.room.stairAccess", 1300, 1500, 3.0);
     // metal roof + solar panels
     const sc = document.createElement("canvas"); sc.width = 64; sc.height = 64;
     { const x = sc.getContext("2d")!; x.fillStyle = "#d9dbdd"; x.fillRect(0, 0, 64, 64); x.fillStyle = "#b9bcbf"; for (let i = 0; i < 64; i += 16) x.fillRect(i, 0, 5, 64); }
@@ -1216,7 +1218,7 @@ export function createTownHall(scene: THREE.Scene, shadowSize = 4096): TownHall 
     for (let i = 0; i < 6; i++) { const o = G(); bx(o, 0.9, 0.75, 0.4, "#eceeef"); const f = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, 0.02, 14), mat("#6b7075")); f.rotation.x = Math.PI / 2; f.position.set(0, 0.4, -0.21); o.add(f); put(g, o, 1430 + i * 55, 330, 180); }
     cy(g, 0.7, 0.7, 1.6, "#f2f2f2", wx(1700), FT, wz(980), 16); cy(g, 0.7, 0.7, 1.6, "#f2f2f2", wx(1620), FT, wz(980), 16);
     put(g, ParkBench(), 800, 1600, 0); put(g, ParkBench(), 1050, 1600, 0); put(g, PlantColumn(), 930, 1600);
-    roomLabel(g, "Atap Solar Panel", 1100, 700, 4.2); roomLabel(g, "Taman Atap", 900, 1640, 1.6);
+    roomLabel(g, "office.room.solarRoof", 1100, 700, 4.2); roomLabel(g, "office.room.roofGarden", 900, 1640, 1.6);
   }
 
   /* ---------- SITE ---------- */
@@ -1281,7 +1283,7 @@ export function createTownHall(scene: THREE.Scene, shadowSize = 4096): TownHall 
     for (const x of [bdx0 - 8, bdx1 + 8]) bx(g, 0.06, 1.55, 0.06, "#e5e5e5", wx(x), 0, wz(bnet), false);
     const bn = new THREE.Mesh(UB, new THREE.MeshLambertMaterial({ color: "#f4f4f4", transparent: true, opacity: 0.6, depthWrite: false })); bn.scale.set((bdx1 - bdx0 + 16) * S, 0.76, 0.03); bn.position.set(wx(bdc), 1.17, wz(bnet)); g.add(bn);
     put(g, ParkBench(), 1745, -1450, 90, 0); put(g, ParkBench(), 1745, -1750, 90, 0);
-    roomLabel(g, "Lapangan Futsal Mini", 900, -1600, 1.8); roomLabel(g, "Lapangan Badminton", 1547, -1590, 1.8);
+    roomLabel(g, "office.room.futsal", 900, -1600, 1.8); roomLabel(g, "office.room.badminton", 1547, -1590, 1.8);
     [[470, -1235], [1130, -1235], [470, 185], [1785, -1235], [470, -1935], [1340, -1935], [1785, -1935]].forEach((p) => put(g, Floodlight(), p[0], p[1], p[1] < 0 ? 180 : 0, 0));
     // --- pool & chill area ---
     patch(g, 445, -2700, 1808, -1950, "#ddd6c9", { y: 0, th: 0.05, tile: true });
@@ -1324,9 +1326,9 @@ export function createTownHall(scene: THREE.Scene, shadowSize = 4096): TownHall 
     const ln = (x1: number, y1: number, x2: number, y2: number) => bx(g, Math.max(Math.abs(wx(x2) - wx(x1)), 0.05), 0.01, Math.max(Math.abs(wz(y2) - wz(y1)), 0.05), "#ffffff", (wx(x1) + wx(x2)) / 2, 0.065, (wz(y1) + wz(y2)) / 2, false);
     ln(400, -2795, 400, 250); ln(1853, -2795, 1853, 250); ln(400, -2795, 1853, -2795); ln(400, 250, 1853, 250);
     for (const [x, y] of [[300, -1500], [1950, -1500], [300, -500], [1950, -800]]) put(g, ParkBench(), x, y, x < 1000 ? -90 : 90, 0);
-    roomLabel(g, "Kolam Renang", 1010, -2380, 1.4); roomLabel(g, "Area Chill", 1645, -2470, 2.2); roomLabel(g, "Shower Room", 1680, -2080, 3.0); roomLabel(g, "Jogging Track", 400, -1000, 1.2);
+    roomLabel(g, "office.room.pool", 1010, -2380, 1.4); roomLabel(g, "office.room.chill", 1645, -2470, 2.2); roomLabel(g, "office.room.shower", 1680, -2080, 3.0); roomLabel(g, "office.room.jogging", 400, -1000, 1.2);
     FenceLine(g, 445, -1250, 1050, -1250); FenceLine(g, 1250, -1250, 1808, -1250); FenceLine(g, 1345, -1950, 1345, -1250);
-    roomLabel(g, "Lapangan Tenis", 800, -472, 1.8); roomLabel(g, "Lapangan Basket", 1480, -500, 1.8);
+    roomLabel(g, "office.room.tennis", 800, -472, 1.8); roomLabel(g, "office.room.basketball", 1480, -500, 1.8);
     // parking
     patch(g, 100, 1720, 1808, 2010, "#6c7179", { y: 0, th: 0.03 }); patch(g, 100, 1300, 445, 1720, "#6c7179", { y: 0, th: 0.03 }); patch(g, 1338, 1068, 1808, 1720, "#6c7179", { y: 0, th: 0.03 });
     for (let i = 0; i <= 5; i++) bx(g, 3.2, 0.01, 0.08, "#ffffff", wx(1724), 0.03, wz(1090 + i * 120), false);
@@ -1379,13 +1381,13 @@ export function createTownHall(scene: THREE.Scene, shadowSize = 4096): TownHall 
     put(vG, Folk({ shirt: "#d14f6a", pants: "#3b4f6e", hair: "#5a3a24", sit: true }), -162, 2085, 180, 0.12);
     put(vG, Folk({ shirt: "#3f7fd1", pants: "#2f3540", hair: "#1b1b1b", sit: true }), -192, 2085, 180, 0.12);
     put(vG, Folk({ shirt: "#e0b02f", pants: "#2f3540", hair: "#2d2420", sit: true }), -162, 2150, 0, 0.12);
-    roomLabel(vG, "Pecel Lele Lamongan", -150, 2116, 3.1);
+    roomLabel(vG, "office.room.streetFood", -150, 2116, 3.1);
     put(vG, KopiCart(), 2270, 2172, 0, 0.12);
     put(vG, Folk({ shirt: "#d7262b", pants: "#2f3540", hair: "#1b1b1b" }), 2302, 2205, 0, 0.12);
     const cust = Folk({ shirt: "#8a6a52", pants: "#3a3f46", hair: "#1b1b1b" }); put(vG, cust, 2262, 2128, 180, 0.12);
     { const h = new THREE.Mesh(new THREE.SphereGeometry(0.2, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.6), mat("#1c1e21")); h.position.set(0, 1.62, 0); cust.add(h); }
     put(vG, Bicycle(), 2205, 2135, 90, 0.12);
-    roomLabel(vG, "Kopi Keliling", 2270, 2172, 3.0);
+    roomLabel(vG, "office.room.coffeeCart", 2270, 2172, 3.0);
     // trees
     [[250, 200, 1.2], [140, 470, 1], [330, 640, 1.3], [190, 900, 1.1], [330, 1140, 1], [110, 1180, 0.9], [620, -3000, 1.2], [1000, -3030, 1.4], [1400, -2990, 1.1], [1760, -3020, 1.3], [120, -2300, 1.2], [2120, -2300, 1.3], [150, -2900, 1.1], [2100, -2950, 1.2], [250, -600, 1.2], [2000, -500, 1.3], [250, -1500, 1.3], [2000, -1600, 1.2],
       [1960, 300, 1.2], [2060, 720, 1.4], [1930, 1120, 1], [2070, 1520, 1.3], [1950, 1860, 1.1], [-120, 1520, 1.2], [-160, 1900, 1], [200, 2760, 1.3], [820, 2790, 1.1], [1500, 2760, 1.4], [2150, 2780, 1.2], [-400, 2770, 1]]
@@ -1467,8 +1469,8 @@ export function createTownHall(scene: THREE.Scene, shadowSize = 4096): TownHall 
     // guard & clouds (satpam uniform, same model in every style)
     put(g, Satpam(), 1150, 1880, 180, 0);
     for (let i = 0; i < 26; i++) { const cl = Cloud(); cl.position.set(-110 + rnd() * 220, 22 + rnd() * 26, -120 + rnd() * 190); cl.scale.setScalar(0.7 + rnd() * 1.1); cl.rotation.y = rnd() * 6; scene.add(cl); clouds.push(cl); }
-    roomLabel(g, "Area Parkir Mobil", 1600, 1400, 1.6); roomLabel(g, "Parkir Motor", 285, 1520, 1.6);
-    roomLabel(g, "Area Parkir", 700, 1880, 1.2);
+    roomLabel(g, "office.room.carPark", 1600, 1400, 1.6); roomLabel(g, "office.room.motorPark", 285, 1520, 1.6);
+    roomLabel(g, "office.room.parking", 700, 1880, 1.2);
   }
 
   buildSite(site); buildL1(floors[1]); buildL2(floors[2]); buildL3(floors[3]); buildRoof(floors[4]);
@@ -1478,7 +1480,7 @@ export function createTownHall(scene: THREE.Scene, shadowSize = 4096): TownHall 
   let mode: FloorMode = "all"; const yTarget: Record<number, number> = { 1: 0, 2: LH, 3: 2 * LH, 4: 3 * LH };
   for (const n of [1, 2, 3, 4] as const) floors[n].position.y = yTarget[n];
   function facadeVis() { facade.visible = (mode === "all" || mode === 4) && !lowWalls; floors[4].visible = (mode === "all" || mode === "x" || mode === 4) && !lowWalls; }
-  // Style-2 network hubs; on Lantai 1 the tracked desks are wired to the hub.
+  // Style-2 network hubs; on floor 1 the tracked desks are wired to the hub.
   {
     scene.updateMatrixWorld(true);
     const hubs: Record<number, number[]> = { 1: [505, 467], 2: [980, 795], 3: [1100, 960] };

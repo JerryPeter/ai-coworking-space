@@ -558,7 +558,7 @@ button.chip:hover { border-color: var(--border-strong); color: var(--text-primar
 .office .o3d-list button.o3d-off .o3d-avatar img { filter: grayscale(.7) brightness(.8); }
 @media (max-width: 1100px) { .th-bar { max-width: calc(100% - 32px); } .office .o3d-roster { top: 72px; } .office .o3d-toggle { top: 78px; } .office .o3d-toggle.closed { top: 72px; } }
 @media (max-width: 780px) { .office .o3d-roster { bottom: 116px; top: auto; } .th-brand span:not(.th-state) { display: none; } }
-/* ---- Roster tabs (Agen / Ruangan): segmented-control look, full width under the roster header. */
+/* ---- Roster tabs (Agents / Rooms): segmented-control look, full width under the roster header. */
 .roster-tabs { display: flex; flex: none; height: 32px; margin: 8px 10px 2px; padding: 2px; gap: 2px; border-radius: var(--radius-md); background: var(--bg-surface); border: 1px solid var(--border-default); }
 .roster-tab-btn { flex: 1; min-width: 0; border: 0; background: transparent; padding: 0 12px; border-radius: 6px; font-size: var(--text-sm); font-weight: 500; color: var(--text-secondary); cursor: pointer; transition: background-color var(--dur-fast), color var(--dur-fast); }
 .roster-tab-btn:hover { color: var(--text-primary); }
@@ -567,7 +567,7 @@ button.chip:hover { border-color: var(--border-strong); color: var(--text-primar
 /* .o3d-roster is a flex column with overflow hidden, so each pane scrolls on its own. */
 .roster-tab-pane { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
 .roster-tab-pane[hidden] { display: none; }
-/* Room shortcuts inside the "Ruangan" tab */
+/* Room shortcuts inside the "Rooms" tab */
 .room-list { padding: 6px; }
 .room-list ul { list-style: none; margin: 0 0 6px; padding: 0; }
 .room-section-label { margin: 8px 10px 4px; font-size: var(--text-xs, 11px); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--text-secondary); }
@@ -681,7 +681,7 @@ table.simple td { padding: 8px; border-bottom: 1px solid var(--border-subtle); }
 .wf-node-name { font-size: var(--text-sm); font-weight: var(--weight-medium); color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wf-node-check { flex: none; margin-left: auto; color: var(--wf-c); }
 
-/* Node states (spec: aktif / selesai / pending). */
+/* Node states (spec: active / done / pending). */
 .wf-node--active { border-color: var(--wf-c); box-shadow: 0 0 0 3px var(--wf-c-subtle); }
 .wf-node--done { opacity: 0.7; }
 .wf-node--pending, .wf-node--user { border-color: var(--border-subtle); }
@@ -719,7 +719,7 @@ table.simple td { padding: 8px; border-bottom: 1px solid var(--border-subtle); }
 /* CTO correction #3: scope the 1-column tile breakpoint to Graphify only (not global .tiles .tile,
    to avoid a Dashboard/TokenMonitor layout regression). */
 @media (max-width: 640px) { .graphify-tiles .tile { grid-column: span 12; } }
-/* "Buka Interactive Graph" full-width on narrow screens (spec §7.3), reusable by future views. */
+/* "Open Interactive Graph" full-width on narrow screens (spec §7.3), reusable by future views. */
 .btn-block { width: 100%; justify-content: center; }
 /* Sortable Top Nodes table headers (spec §7.5 / CTO correction #4: desc <-> asc only, no "none"). */
 .th-sort-btn {

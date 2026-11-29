@@ -28,6 +28,7 @@ with tempfile.TemporaryDirectory() as d:
     tmp = Path(d)
     team.LOCAL_PATH = tmp / "agents.local.json"      # missing -> example roster
     config.AGENTS_CONFIG_PATH = None
+    config.LOCALE = ""                                 # ignore a MISSION_CONTROL_V2_LOCALE from the real .env
 
     # 1. committed example: generic, valid, no warnings
     t = team.load_team()
@@ -39,7 +40,7 @@ with tempfile.TemporaryDirectory() as d:
     check("example: every agent has color + avatar", all(a["color"] and a["avatar"] for a in t["agents"]), True)
     check("example: seats", {a["id"]: a["office"].get("seat") for a in t["agents"] if a["office"].get("seat")},
           {"default": "coo", "engineering_lead": "cto"})
-    check("example: workflow flows", [f["key"] for f in t["workflow"]["flows"]], ["teknis", "video", "riset", "keamanan"])
+    check("example: workflow flows", [f["key"] for f in t["workflow"]["flows"]], ["engineering", "video", "research", "security"])
     flow_agents = {n["agent"] for f in t["workflow"]["flows"] for s in f["stages"] for n in s}
     check("example: flow agents are roster ids / claude_cli / user",
           flow_agents <= set(ids) | {"claude_cli", None}, True)
@@ -111,6 +112,37 @@ with tempfile.TemporaryDirectory() as d:
     t = team.load_team()
     check("env missing: example used", (t["source"], len(t["agents"])), ("example", 7))
     config.AGENTS_CONFIG_PATH = None
+
+    # 6. UI locale: example "en"; local override "id"; invalid -> "en" + warning; env wins over config
+    config.LOCALE = ""
+    team.LOCAL_PATH.write_text(json.dumps({}))
+    t = team.load_team()
+    check("locale: example default", (t["locale"], t["locale_source"]), ("en", "config"))
+    team.LOCAL_PATH.write_text(json.dumps({"locale": "ID"}))
+    t = team.load_team()
+    check("locale: local override (case-insensitive)", (t["locale"], t["locale_source"], t["warnings"]), ("id", "config", []))
+    check("locale: roster still from example", len(t["agents"]), 7)
+    team.LOCAL_PATH.write_text(json.dumps({"locale": "fr"}))
+    t = team.load_team()
+    check("locale: unsupported -> en + warning", (t["locale"], any("locale must be" in w for w in t["warnings"])), ("en", True))
+    team.LOCAL_PATH.write_text(json.dumps({"locale": 5}))
+    check("locale: non-string -> en", team.load_team()["locale"], "en")
+    team.LOCAL_PATH.write_text(json.dumps({"locale": "en"}))
+    config.LOCALE = "id"
+    t = team.load_team()
+    check("locale: env wins over config", (t["locale"], t["locale_source"]), ("id", "env"))
+    config.LOCALE = "xx"
+    t = team.load_team()
+    check("locale: bad env ignored + warning",
+          (t["locale"], t["locale_source"], any("MISSION_CONTROL_V2_LOCALE" in w for w in t["warnings"])), ("en", "config", True))
+    config.LOCALE = ""
+    team.LOCAL_PATH.unlink()
+    saved_example = team.EXAMPLE_PATH
+    team.EXAMPLE_PATH = tmp / "example-without-locale.json"
+    team.EXAMPLE_PATH.write_text(json.dumps({"agents": [{"id": "x"}]}))
+    t = team.load_team()
+    check("locale: no key anywhere -> en default", (t["locale"], t["locale_source"]), ("en", "default"))
+    team.EXAMPLE_PATH = saved_example
 
 print(f"{checks - failed}/{checks} passed")
 sys.exit(1 if failed else 0)

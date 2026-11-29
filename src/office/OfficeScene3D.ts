@@ -4,14 +4,14 @@
 // What this class owns (the integration layer, unchanged in behaviour):
 // - Agents only change when Office.tsx pushes real /api/office/state + /api/openclaw/agents data in through
 //   setAgentState()/setRobotState(). No simulation. State → room:
-//     working → own desk in Lantai 1 "Ruang Kerja" (typing; seat holders → their L2 room)   reviewing (meeting) → Lantai 1 Ruang Meeting Utama
-//     idle    → Lantai 2 Perpustakaan & Lounge / Coffee Corner   break (OpenClaw recent run) → Lantai 3 Ruang Game / Tempat Istirahat
-//     waiting → Lantai 1 Lobby                                   offline → dimmed at own desk    unknown → own desk with "?"
+//     working → own desk in the floor 1 work area (typing; seat holders → their L2 room)   reviewing (meeting) → floor 1 main meeting room
+//     idle    → floor 2 library & lounge / Coffee Corner          break (OpenClaw recent run) → floor 3 game room / rest area
+//     waiting → floor 1 lobby                                    offline → dimmed at own desk    unknown → own desk with "?"
 //   Agents walk there along a waypoint graph per floor and take the stairs between floors.
-// - Claude Code CLI = the orange (#F97316) faceted octahedron mascot, floating in the far south-west corner of the Lantai 2 agent work area.
-// - OpenCode = a dark, flat-shaded icosahedron orb with a dim teal glow beside Claude Code on Lantai 2.
+// - Claude Code CLI = the orange (#F97316) faceted octahedron mascot, floating in the far south-west corner of the floor 2 agent work area.
+// - OpenCode = a dark, flat-shaded icosahedron orb with a dim teal glow beside Claude Code on floor 2.
 // - Right-hand agent roster + detail panel (DOM, Hermes "H" / OpenClaw "OC" badges, toggle button).
-// - Left-hand room list (Lantai 1 / 2): clicking a room switches floor and flies the camera there (toggle button).
+// - Room list (floor 1 / 2): clicking a room switches floor and flies the camera there (toggle button).
 // - Corner floor lamps that light up at night (setTimeOfDay → TownHall.setNight).
 //
 // Port notes (r128 -> r187): OrbitControls/CSS2DRenderer from three/examples/jsm; PCFSoftShadowMap is gone, so
@@ -23,6 +23,7 @@ import { CSS2DObject, CSS2DRenderer } from "three/examples/jsm/renderers/CSS2DRe
 import { createTownHall, FT, LH, S as PXS, wx, wz, type FloorMode, type Scope, type StyleNo, type TownHall, type Weather } from "./townhall";
 import type { TimeOfDay } from "./palettes";
 import { createNACs, type NacCrowd } from "./nac";
+import { t as tr, type TKey } from "../i18n";
 
 export type { TimeOfDay, FloorMode, Scope, StyleNo, Weather };
 /** Floor selector value: 1-3 = one floor, 4 = roof, "all" = whole building, "x" = floors split vertically. */
@@ -34,14 +35,15 @@ export type OpenCodeState = "working" | "standby" | "offline" | "unknown";
 type Pose = "stand" | "sit" | "type" | "read" | "game" | "lie" | "lean" | "play" | "walk";
 type FloorNo = 1 | 2 | 3;
 
-export const STATUS: Record<AgentStatus, { label: string; color: string; use: string }> = {
-  working: { label: "Bekerja", color: "#2fbf71", use: "desk" },
-  meeting: { label: "Meeting", color: "#4c8dff", use: "meeting" },
-  waiting: { label: "Menunggu input", color: "#f2a91e", use: "waiting" },
-  idle: { label: "Idle", color: "#9aa6b1", use: "idle" },
-  break: { label: "Istirahat", color: "#b06cf0", use: "break" },
-  offline: { label: "Offline", color: "#7b8794", use: "desk" },
-  error: { label: "Tidak diketahui", color: "#ef4b4b", use: "desk" },
+/** labelKey: translate with t() where shown (module constant, so it must not call t() itself). */
+export const STATUS: Record<AgentStatus, { labelKey: TKey; color: string; use: string }> = {
+  working: { labelKey: "office.status.working", color: "#2fbf71", use: "desk" },
+  meeting: { labelKey: "office.status.meeting", color: "#4c8dff", use: "meeting" },
+  waiting: { labelKey: "office.status.waiting", color: "#f2a91e", use: "waiting" },
+  idle: { labelKey: "office.status.idle", color: "#9aa6b1", use: "idle" },
+  break: { labelKey: "office.status.break", color: "#b06cf0", use: "break" },
+  offline: { labelKey: "office.status.offline", color: "#7b8794", use: "desk" },
+  error: { labelKey: "office.status.error", color: "#ef4b4b", use: "desk" },
 };
 
 /** Compact name shown above an agent: first name plus a concise, lowercase role. */
@@ -67,13 +69,13 @@ export interface AgentMeta {
   color?: string;
   /** Preferred desk index (0..12). Falls back to the first free desk. */
   desk?: number;
-  /** Personal Lantai 2 seat used while working (a SEATS key: "coo" or "cto"). */
+  /** Personal floor 2 seat used while working (a SEATS key: "coo" or "cto"). */
   seat?: string;
   /** Special 3D figure instead of the default voxel person ("cat" = cat-eared figure with a tail). */
   figure?: string;
-  /** ISO timestamp of the agent's last real activity, shown as "Aktivitas". */
+  /** ISO timestamp of the agent's last real activity, shown as "Last active". */
   lastActive?: string | null;
-  /** Why the API reports this state (shown as "Alasan"). */
+  /** Why the API reports this state (shown as "Reason"). */
   reason?: string | null;
 }
 
@@ -98,7 +100,7 @@ export function webglAvailable(): boolean {
 type Col = number | string | THREE.Material;
 interface GNode { id: string; x: number; z: number; adj: string[] }
 interface Spot {
-  id: string; floor: FloorNo; room: string; use: string[]; x: number; z: number; rot: number; pose: Pose;
+  id: string; floor: FloorNo; room: TKey; use: string[]; x: number; z: number; rot: number; pose: Pose;
   node: string; y: number; pri: number; by: Agent3D | null;
 }
 interface Sprite2D { c: HTMLCanvasElement; tex: THREE.CanvasTexture; sp: THREE.Sprite }
@@ -143,7 +145,7 @@ interface Terminal {
   time: number;
 }
 
-// Claude orb (kiri) dan OpenCode orb (kanan orb, kiri ruang kerja), jarak pusat 1.62u
+// Claude orb (left) and OpenCode orb (right of it, left of the work area), 1.62u apart (centre to centre)
 const ORB_POS = { x: wx(539), z: wz(800) };
 const OPENCODE_POS = { x: wx(620), z: wz(800) };
 const OPC_TEAL = 0x14B8A6;
@@ -199,17 +201,17 @@ const FONT = 'system-ui,-apple-system,"Segoe UI",Roboto,sans-serif';
 const SPEED = 2.4;
 const D2R = Math.PI / 180;
 const HOME_CAM = new THREE.Vector3(-34, 40, 50), HOME_TGT = new THREE.Vector3(0, 3, 2);
-/** Stairwell (floor-plan px): x centre, bottom step edge, top step edge. Same footprint on Lantai 1 and 2. */
+/** Stairwell (floor-plan px): x centre, bottom step edge, top step edge. Same footprint on floor 1 and 2. */
 const STAIR = { x: 1303, bottom: 1240, top: 1068 };
 
 /** Personal work seats, keyed by seat name: where an agent whose team config sets `office.seat` sits while
- *  `working` instead of its Lantai 1 desk (see config/agents.example.json). One agent per seat.
- *  px/py/rot = the workstation as placed in townhall.ts (chair 0.62 m behind it); node = Lantai 2 walk-graph node. */
-const SEATS: Record<string, { floor: FloorNo; room: string; px: number; py: number; rot: number; node: string }> = {
-  // Ruang COO workstation, townhall.ts buildL2: put(g, Workstation(), 1725, 405, 180).
-  coo: { floor: 2, room: "Ruang COO", px: 1725, py: 405, rot: 180, node: "coo" },
-  // Ruang CTO workstation, townhall.ts buildL2: put(g, Workstation(...), 1566, 405, 180).
-  cto: { floor: 2, room: "Ruang CTO", px: 1566, py: 405, rot: 180, node: "cto" },
+ *  `working` instead of its floor 1 desk (see config/agents.example.json). One agent per seat.
+ *  px/py/rot = the workstation as placed in townhall.ts (chair 0.62 m behind it); node = floor 2 walk-graph node. */
+const SEATS: Record<string, { floor: FloorNo; room: TKey; px: number; py: number; rot: number; node: string }> = {
+  // COO office workstation, townhall.ts buildL2: put(g, Workstation(), 1725, 405, 180).
+  coo: { floor: 2, room: "office.room.coo", px: 1725, py: 405, rot: 180, node: "coo" },
+  // CTO office workstation, townhall.ts buildL2: put(g, Workstation(...), 1566, 405, 180).
+  cto: { floor: 2, room: "office.room.cto", px: 1566, py: 405, rot: 180, node: "cto" },
 };
 
 /** Seats whose private-room monitor + desk lamp light up while their owner works there (TownHall ctoDesk / cooDesk). */
@@ -226,11 +228,11 @@ function rr(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: n
 }
 function ago(ms: number) {
   const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
-  if (s < 60) return s + " detik lalu";
+  if (s < 60) return tr("office.ago.seconds", { n: s });
   const m = Math.floor(s / 60);
-  if (m < 60) return m + " menit lalu";
+  if (m < 60) return tr("office.ago.minutes", { n: m });
   const h = Math.floor(m / 60);
-  return h < 48 ? h + " jam lalu" : Math.floor(h / 24) + " hari lalu";
+  return h < 48 ? tr("office.ago.hours", { n: h }) : tr("office.ago.days", { n: Math.floor(h / 24) });
 }
 const SIDEBAR_KEY = "mc.office.sidebarOpen";
 function readSidebarOpen() {
@@ -243,37 +245,38 @@ function readRosterTab(): RosterTab {
   try { return localStorage.getItem(ROSTER_TAB_KEY) === "rooms" ? "rooms" : "agents"; } catch { return "agents"; }
 }
 type PlatformGroup = "hermes" | "openclaw" | "tools";
-const GROUPS: [PlatformGroup, string][] = [["hermes", "Hermes"], ["openclaw", "OpenClaw"], ["tools", "Tools"]];
+/** Group headings: proper names stay literal, "tools" is a dictionary key (translated when rendered). */
+const GROUPS: [PlatformGroup, string | { key: TKey }][] = [["hermes", "Hermes"], ["openclaw", "OpenClaw"], ["tools", { key: "office.roster.groupTools" }]];
 /** Room navigation shortcuts: label centres from townhall.ts roomLabel() (floor-plan px). Toilet/Gudang/Tangga left out. */
-interface RoomNav { name: string; icon: string; floor: 1 | 2; px: number; pz: number }
+interface RoomNav { name: TKey; icon: string; floor: 1 | 2; px: number; pz: number }
 const ROOMS: RoomNav[] = [
-  { name: "Ruang Meeting Utama", icon: "🏛️", floor: 1, px: 712, pz: 470 },
-  { name: "Lounge & Ruang Tamu", icon: "🛋️", floor: 1, px: 850, pz: 840 },
-  { name: "Pantry & Café", icon: "🍽️", floor: 1, px: 1330, pz: 600 },
-  { name: "Ruang Kerja", icon: "💻", floor: 1, px: 1677, pz: 560 },
-  { name: "Ruang Manager", icon: "👔", floor: 1, px: 1745, pz: 860 },
-  { name: "Ruang Manager 2", icon: "👔", floor: 1, px: 1745, pz: 1000 },
-  { name: "Ruang Staf A", icon: "🧑‍💼", floor: 1, px: 545, pz: 1060 },
-  { name: "Ruang Staf B", icon: "🧑‍💼", floor: 1, px: 545, pz: 1250 },
-  { name: "Meeting Room Borland", icon: "🤝", floor: 1, px: 578, pz: 1370 },
-  { name: "Meeting Room Kylix", icon: "🤝", floor: 1, px: 578, pz: 1500 },
-  { name: "Meeting Room Niklaus Wirth", icon: "🤝", floor: 1, px: 590, pz: 1642 },
-  { name: "Pojok Baca", icon: "📖", floor: 1, px: 995, pz: 1060 },
-  { name: "Lounge", icon: "🛋️", floor: 1, px: 1010, pz: 1215 },
-  { name: "Ruang Tamu VIP", icon: "⭐", floor: 1, px: 995, pz: 1430 },
-  { name: "Lobby & Resepsionis", icon: "🛎️", floor: 1, px: 950, pz: 1630 },
-  { name: "Pos Satpam", icon: "👮", floor: 1, px: 1275, pz: 1805 },
-  { name: "Ruang CEO", icon: "👑", floor: 2, px: 545, pz: 430 },
-  { name: "Meeting Room Delphi", icon: "🤝", floor: 2, px: 784, pz: 389 },
-  { name: "Meeting Room Pascal", icon: "🤝", floor: 2, px: 1045, pz: 389 },
-  { name: "Ruang CTO", icon: "🛠️", floor: 2, px: 1566, pz: 400 },
-  { name: "Ruang COO", icon: "📊", floor: 2, px: 1725, pz: 400 },
-  { name: "Area Kerja Agen", icon: "🤖", floor: 2, px: 980, pz: 800 },
-  { name: "Area Kolaborasi", icon: "💡", floor: 2, px: 1600, pz: 600 },
-  { name: "Ruang Training", icon: "🎓", floor: 2, px: 1590, pz: 935 },
-  { name: "Perpustakaan & Lounge", icon: "📚", floor: 2, px: 720, pz: 1250 },
-  { name: "Coffee Corner", icon: "☕", floor: 2, px: 760, pz: 1600 },
-  { name: "Pantry L2", icon: "🍽️", floor: 2, px: 1335, pz: 400 },
+  { name: "office.room.meetingMain", icon: "🏛️", floor: 1, px: 712, pz: 470 },
+  { name: "office.room.loungeGuest", icon: "🛋️", floor: 1, px: 850, pz: 840 },
+  { name: "office.room.pantryCafe", icon: "🍽️", floor: 1, px: 1330, pz: 600 },
+  { name: "office.room.work", icon: "💻", floor: 1, px: 1677, pz: 560 },
+  { name: "office.room.manager", icon: "👔", floor: 1, px: 1745, pz: 860 },
+  { name: "office.room.manager2", icon: "👔", floor: 1, px: 1745, pz: 1000 },
+  { name: "office.room.staffA", icon: "🧑‍💼", floor: 1, px: 545, pz: 1060 },
+  { name: "office.room.staffB", icon: "🧑‍💼", floor: 1, px: 545, pz: 1250 },
+  { name: "office.room.meetingBorland", icon: "🤝", floor: 1, px: 578, pz: 1370 },
+  { name: "office.room.meetingKylix", icon: "🤝", floor: 1, px: 578, pz: 1500 },
+  { name: "office.room.meetingWirth", icon: "🤝", floor: 1, px: 590, pz: 1642 },
+  { name: "office.room.readingCorner", icon: "📖", floor: 1, px: 995, pz: 1060 },
+  { name: "office.room.lounge", icon: "🛋️", floor: 1, px: 1010, pz: 1215 },
+  { name: "office.room.vip", icon: "⭐", floor: 1, px: 995, pz: 1430 },
+  { name: "office.room.lobbyReception", icon: "🛎️", floor: 1, px: 950, pz: 1630 },
+  { name: "office.room.security", icon: "👮", floor: 1, px: 1275, pz: 1805 },
+  { name: "office.room.ceo", icon: "👑", floor: 2, px: 545, pz: 430 },
+  { name: "office.room.meetingDelphi", icon: "🤝", floor: 2, px: 784, pz: 389 },
+  { name: "office.room.meetingPascal", icon: "🤝", floor: 2, px: 1045, pz: 389 },
+  { name: "office.room.cto", icon: "🛠️", floor: 2, px: 1566, pz: 400 },
+  { name: "office.room.coo", icon: "📊", floor: 2, px: 1725, pz: 400 },
+  { name: "office.room.agentWork", icon: "🤖", floor: 2, px: 980, pz: 800 },
+  { name: "office.room.collab", icon: "💡", floor: 2, px: 1600, pz: 600 },
+  { name: "office.room.training", icon: "🎓", floor: 2, px: 1590, pz: 935 },
+  { name: "office.room.libraryLounge", icon: "📚", floor: 2, px: 720, pz: 1250 },
+  { name: "office.room.coffeeCorner", icon: "☕", floor: 2, px: 760, pz: 1600 },
+  { name: "office.room.pantryL2", icon: "🍽️", floor: 2, px: 1335, pz: 400 },
 ];
 /** Camera distance from a room centre when flying to it, and the radius that counts as "in" the room (world units). */
 const ROOM_CAM_DIST = 12, ROOM_NEAR = 3;
@@ -358,7 +361,7 @@ export class OfficeScene3D {
   private sidebarOpen = readSidebarOpen();
   /** Roster face icons (data URLs), keyed by everything that changes the drawing. */
   private faces = new Map<string, string>();
-  // DOM: tab bar (Agen / Ruangan) inside the roster; room shortcut buttons indexed like ROOMS.
+  // DOM: tab bar (Agents / Rooms) inside the roster; room shortcut buttons indexed like ROOMS.
   private tabs!: Record<RosterTab, { btn: HTMLButtonElement; pane: HTMLElement }>;
   private rosterTab = readRosterTab();
   private roomEntries: HTMLButtonElement[] = [];
@@ -447,13 +450,13 @@ export class OfficeScene3D {
   /** Claude Code CLI (a tool, not a Hermes profile) as an extra agent with its own (reserved) desk. */
   setRobotState(state: ToolStatus, label: string) {
     const status: AgentStatus = state === "working" ? "working" : state === "idle" ? "idle" : "offline";
-    this.setAgentState(CLAUDE_AGENT_ID, status, "Claude Code CLI", label, { role: "Coding tool", color: CLAUDE_COLOR, desk: 4 });
+    this.setAgentState(CLAUDE_AGENT_ID, status, "Claude Code CLI", label, { role: tr("office.role.claude"), color: CLAUDE_COLOR, desk: 4 });
   }
 
-  /** OpenCode engine is always visible as a dark orb on Lantai 2; state comes from GET /api/agents/tools. */
+  /** OpenCode engine is always visible as a dark orb on floor 2; state comes from GET /api/agents/tools. */
   setOpenCodeState(state: OpenCodeState, label: string) {
     const status: AgentStatus = state === "working" ? "working" : state === "standby" ? "idle" : state === "offline" ? "offline" : "error";
-    this.setAgentState(OPENCODE_AGENT_ID, status, "OpenCode", label, { role: "Terminal engine", color: OPENCODE_COLOR, desk: 10 });
+    this.setAgentState(OPENCODE_AGENT_ID, status, "OpenCode", label, { role: tr("office.role.opencode"), color: OPENCODE_COLOR, desk: 10 });
   }
 
   /** Remove every agent whose id is not in `ids` (e.g. a profile that disappeared from the API). */
@@ -463,7 +466,7 @@ export class OfficeScene3D {
   }
   agentIds(): string[] { return this.agents.map((a) => a.data.id); }
 
-  /** Floor selector (Lantai 1/2/3, Atap, Semua, Pisah lantai). */
+  /** Floor selector (floor 1/2/3, roof, all, split floors). */
   preset(p: Preset, opts?: { instant?: boolean }) { this.setMode(p, false, !!opts?.instant); }
   focus(id: string) {
     if (this.byId.has(id)) { this.pendingFocus = null; this.select(id); } else this.pendingFocus = id;
@@ -582,7 +585,7 @@ export class OfficeScene3D {
   }
   /** Spot at floor-plan (px, py). `face` uses the reference convention: rotation (deg) of a -z-facing person
    *  (0 → faces -z, 180 → +z, -90 → +x, 90 → -x). The agent body faces +z at rot 0, hence the +PI. */
-  private spot(floor: FloorNo, room: string, use: string | string[], px: number, py: number, face: number, pose: Pose, nd: string, o: { y?: number; pri?: number } = {}) {
+  private spot(floor: FloorNo, room: TKey, use: string | string[], px: number, py: number, face: number, pose: Pose, nd: string, o: { y?: number; pri?: number } = {}) {
     const s: Spot = {
       id: "s" + this.spots.length, floor, room, use: ([] as string[]).concat(use), x: wx(px), z: wz(py), rot: face * D2R + Math.PI, pose,
       node: nd, y: FT + (o.y || 0), pri: o.pri || 0, by: null,
@@ -595,7 +598,7 @@ export class OfficeScene3D {
     return [px + (lx * c + lz * s) / PXS, py + (-lx * s + lz * c) / PXS];
   }
   /** Two seats of a reference Sofa(len) placed at (px, py, rotDeg). */
-  private sofaSeats(floor: FloorNo, room: string, use: string | string[], px: number, py: number, rotDeg: number, len: number, pose: Pose, nd: string | ((i: number) => string), pri = 0) {
+  private sofaSeats(floor: FloorNo, room: TKey, use: string | string[], px: number, py: number, rotDeg: number, len: number, pose: Pose, nd: string | ((i: number) => string), pri = 0) {
     const k = len / 4;
     [-k, k].forEach((lx, i) => {
       const [x, y] = this.off(px, py, rotDeg, lx, -0.05);
@@ -604,7 +607,7 @@ export class OfficeScene3D {
   }
 
   private buildGraph() {
-    /* ---------- Lantai 1: work, meeting, lobby ---------- */
+    /* ---------- Floor 1: work, meeting, lobby ---------- */
     const n1 = (id: string, x: number, y: number) => this.node(1, id, x, y);
     n1("lob", 1060, 1600); n1("lobW", 845, 1600);
     n1("corW1", 790, 1530); n1("corW2", 790, 1300); n1("corW3", 800, 1060); n1("lngS", 830, 990); n1("lng", 780, 900);
@@ -622,42 +625,42 @@ export class OfficeScene3D {
     this.link(1, "rk0", "m1o", "m1i"); this.link(1, "rk0", "m2o", "m2i"); this.link(1, "corE2", "stB");
 
     // 13 desks, same order as TownHall.deskScreens: west row (0-4), east row (5-10), manager rooms (11-12).
-    [375, 450, 525, 600, 675].forEach((y) => { const [x, z] = this.off(1566, y, 90, 0, 0.62); this.spot(1, "Ruang Kerja", "desk", x, z, 90, "type", "rk" + y, { y: 0.05 }); });
-    [375, 450, 525, 600, 675, 745].forEach((y) => { const [x, z] = this.off(1788, y, -90, 0, 0.62); this.spot(1, "Ruang Kerja", "desk", x, z, -90, "type", "rk" + y, { y: 0.05 }); });
-    [[860, "m1i", "Ruang Manager"], [1000, "m2i", "Ruang Manager 2"]].forEach(([y, nd, room]) => {
-      const [x, z] = this.off(1788, y as number, -90, 0, 0.62); this.spot(1, room as string, "desk", x, z, -90, "type", nd as string, { y: 0.05 });
+    [375, 450, 525, 600, 675].forEach((y) => { const [x, z] = this.off(1566, y, 90, 0, 0.62); this.spot(1, "office.room.work", "desk", x, z, 90, "type", "rk" + y, { y: 0.05 }); });
+    [375, 450, 525, 600, 675, 745].forEach((y) => { const [x, z] = this.off(1788, y, -90, 0, 0.62); this.spot(1, "office.room.work", "desk", x, z, -90, "type", "rk" + y, { y: 0.05 }); });
+    [[860, "m1i", "office.room.manager"], [1000, "m2i", "office.room.manager2"]].forEach(([y, nd, room]) => {
+      const [x, z] = this.off(1788, y as number, -90, 0, 0.62); this.spot(1, room as TKey, "desk", x, z, -90, "type", nd as string, { y: 0.05 });
     });
-    // Ruang Meeting Utama: OvalTable(8.4, 1.6, 8) at (732, 467); chairs 1.15 m either side of the long axis.
+    // Main meeting room: OvalTable(8.4, 1.6, 8) at (732, 467); chairs 1.15 m either side of the long axis.
     for (let i = 0; i < 8; i++) {
       const x = 732 + (-3.57 + i * 1.02) / PXS;
-      this.spot(1, "Ruang Meeting Utama", "meeting", x, 467 - 1.15 / PXS, 180, "sit", x < 600 ? "mtgNW" : x < 800 ? "mtgNM" : "mtgNE", { y: 0.05 });
-      this.spot(1, "Ruang Meeting Utama", "meeting", x, 467 + 1.15 / PXS, 0, "sit", x < 600 ? "mtgW" : x < 760 ? "mtgIn" : "mtgE", { y: 0.05 });
+      this.spot(1, "office.room.meetingMain", "meeting", x, 467 - 1.15 / PXS, 180, "sit", x < 600 ? "mtgNW" : x < 800 ? "mtgNM" : "mtgNE", { y: 0.05 });
+      this.spot(1, "office.room.meetingMain", "meeting", x, 467 + 1.15 / PXS, 0, "sit", x < 600 ? "mtgW" : x < 760 ? "mtgIn" : "mtgE", { y: 0.05 });
     }
     // Lobby sofas + two standing spots.
-    this.sofaSeats(1, "Lobby", "waiting", 823, 1700, 0, 1.8, "sit", "lobW");
-    this.sofaSeats(1, "Lobby", "waiting", 915, 1700, 0, 1.8, "sit", "lobW");
-    this.spot(1, "Lobby", "waiting", 780, 1640, -90, "stand", "lobW", { pri: 1 });
-    this.spot(1, "Lobby", "waiting", 965, 1640, 90, "stand", "lob", { pri: 1 });
+    this.sofaSeats(1, "office.room.lobby", "waiting", 823, 1700, 0, 1.8, "sit", "lobW");
+    this.sofaSeats(1, "office.room.lobby", "waiting", 915, 1700, 0, 1.8, "sit", "lobW");
+    this.spot(1, "office.room.lobby", "waiting", 780, 1640, -90, "stand", "lobW", { pri: 1 });
+    this.spot(1, "office.room.lobby", "waiting", 965, 1640, 90, "stand", "lob", { pri: 1 });
 
-    /* ---------- Lantai 2: lounge (idle) ---------- */
+    /* ---------- Floor 2: lounge (idle) ---------- */
     const n2 = (id: string, x: number, y: number) => this.node(2, id, x, y);
     n2("arr", STAIR.x, 1045); n2("c1", 1225, 1045); n2("c2", 1225, 1290); n2("stB", STAIR.x, 1275);
     n2("lib0", 1050, 1290); n2("libE", 900, 1150); n2("lib", 700, 1175); n2("libSW", 650, 1305); n2("libS", 840, 1310);
     n2("cc0", 1000, 1480); n2("cc", 760, 1600);
     this.link(2, "arr", "c1", "c2", "stB"); this.link(2, "c2", "lib0", "libE", "lib", "libSW", "libS", "lib0"); this.link(2, "lib0", "cc0", "cc");
-    this.sofaSeats(2, "Perpustakaan & Lounge", "idle", 543, 1237, -90, 2.2, "read", "lib");
-    this.sofaSeats(2, "Perpustakaan & Lounge", "idle", 902, 1237, 90, 2.2, "read", "lib");
-    this.sofaSeats(2, "Perpustakaan & Lounge", "idle", 622, 1353, 0, 2.2, "read", "libSW");
-    this.sofaSeats(2, "Perpustakaan & Lounge", "idle", 754, 1353, 0, 2.2, "read", "libS");
-    [560, 620, 680, 740].forEach((x) => this.spot(2, "Coffee Corner", "idle", x, 1662, 180, "sit", "cc", { y: 0.29 }));
-    this.spot(2, "Coffee Corner", "idle", 862.5, 1560, -90, "sit", "cc", { y: 0.05 }); this.spot(2, "Coffee Corner", "idle", 937.5, 1560, 90, "sit", "cc0", { y: 0.05 });
-    this.spot(2, "Coffee Corner", "idle", 1022.5, 1620, -90, "sit", "cc0", { y: 0.05 }); this.spot(2, "Coffee Corner", "idle", 1097.5, 1620, 90, "sit", "cc0", { y: 0.05 });
-    this.spot(2, "Coffee Corner", "idle", 500, 1520, 180, "sit", "cc", { y: 0.05, pri: 1 }); this.spot(2, "Coffee Corner", "idle", 560, 1560, 180, "sit", "cc", { y: 0.05, pri: 1 });
-    /* ---------- Lantai 2: personal work seats (SEATS, keyed by seat name) ---------- */
-    // Corridor east of the pods (x 1350) north to the collaboration area, east to the Ruang COO door gap (x 1650-1688, wall y 474).
+    this.sofaSeats(2, "office.room.libraryLounge", "idle", 543, 1237, -90, 2.2, "read", "lib");
+    this.sofaSeats(2, "office.room.libraryLounge", "idle", 902, 1237, 90, 2.2, "read", "lib");
+    this.sofaSeats(2, "office.room.libraryLounge", "idle", 622, 1353, 0, 2.2, "read", "libSW");
+    this.sofaSeats(2, "office.room.libraryLounge", "idle", 754, 1353, 0, 2.2, "read", "libS");
+    [560, 620, 680, 740].forEach((x) => this.spot(2, "office.room.coffeeCorner", "idle", x, 1662, 180, "sit", "cc", { y: 0.29 }));
+    this.spot(2, "office.room.coffeeCorner", "idle", 862.5, 1560, -90, "sit", "cc", { y: 0.05 }); this.spot(2, "office.room.coffeeCorner", "idle", 937.5, 1560, 90, "sit", "cc0", { y: 0.05 });
+    this.spot(2, "office.room.coffeeCorner", "idle", 1022.5, 1620, -90, "sit", "cc0", { y: 0.05 }); this.spot(2, "office.room.coffeeCorner", "idle", 1097.5, 1620, 90, "sit", "cc0", { y: 0.05 });
+    this.spot(2, "office.room.coffeeCorner", "idle", 500, 1520, 180, "sit", "cc", { y: 0.05, pri: 1 }); this.spot(2, "office.room.coffeeCorner", "idle", 560, 1560, 180, "sit", "cc", { y: 0.05, pri: 1 });
+    /* ---------- Floor 2: personal work seats (SEATS, keyed by seat name) ---------- */
+    // Corridor east of the pods (x 1350) north to the collaboration area, east to the COO office door gap (x 1650-1688, wall y 474).
     n2("cooA", 1350, 1000); n2("cooB", 1350, 500); n2("cooC", 1669, 500); n2("cooD", 1669, 440); n2("coo", 1669, 374);
     this.link(2, "arr", "cooA", "cooB", "cooC", "cooD", "coo");
-    // Ruang CTO: branch off the shared cooC corridor node, through the CTO door gap, to the CTO seat.
+    // CTO office: branch off the shared cooC corridor node, through the CTO door gap, to the CTO seat.
     n2("ctoC", 1619, 500); n2("ctoD", 1619, 440); n2("cto", 1566, 374);
     this.link(2, "cooC", "ctoC", "ctoD", "cto");
     Object.entries(SEATS).forEach(([seat, st]) => {
@@ -665,17 +668,17 @@ export class OfficeScene3D {
       this.spot(st.floor, st.room, "seat:" + seat, x, z, st.rot, "type", st.node, { y: 0.05 });
     });
 
-    /* ---------- Lantai 3: game room / rest area (break) ---------- */
+    /* ---------- Floor 3: game room / rest area (break) ---------- */
     const n3 = (id: string, x: number, y: number) => this.node(3, id, x, y);
     n3("arr", STAIR.x, 1045); n3("t1", 1345, 990); n3("t2", 1345, 760); n3("rest", 1200, 700);
     n3("gD", 1475, 780); n3("g1", 1530, 845); n3("g2", 1715, 880);
     this.link(3, "arr", "t1", "t2", "rest"); this.link(3, "t2", "gD", "g1", "g2");
-    [[1150, 600], [1235, 560], [1285, 680]].forEach(([x, y]) => this.spot(3, "Tempat Istirahat", "break", x, y, 180, "sit", "rest", { y: 0.05 }));
-    this.spot(3, "Ruang Game", "break", 1488, 960, -90, "play", "g1"); this.spot(3, "Ruang Game", "break", 1672, 960, 90, "play", "g2");
-    this.spot(3, "Ruang Game", "break", 1460, 845, 180, "lean", "g1");
-    this.spot(3, "Ruang Game", "break", 1740, 860, -90, "lean", "g2"); this.spot(3, "Ruang Game", "break", 1740, 915, -90, "lean", "g2");
-    this.spot(3, "Ruang Game", "break", 1700, 1020, 0, "sit", "g2", { y: 0.05 }); this.spot(3, "Ruang Game", "break", 1750, 990, 0, "sit", "g2", { y: 0.05 });
-    this.sofaSeats(3, "Ruang Game", "break", 1450, 1045, 0, 2.0, "sit", "g1", 1);
+    [[1150, 600], [1235, 560], [1285, 680]].forEach(([x, y]) => this.spot(3, "office.room.rest", "break", x, y, 180, "sit", "rest", { y: 0.05 }));
+    this.spot(3, "office.room.game", "break", 1488, 960, -90, "play", "g1"); this.spot(3, "office.room.game", "break", 1672, 960, 90, "play", "g2");
+    this.spot(3, "office.room.game", "break", 1460, 845, 180, "lean", "g1");
+    this.spot(3, "office.room.game", "break", 1740, 860, -90, "lean", "g2"); this.spot(3, "office.room.game", "break", 1740, 915, -90, "lean", "g2");
+    this.spot(3, "office.room.game", "break", 1700, 1020, 0, "sit", "g2", { y: 0.05 }); this.spot(3, "office.room.game", "break", 1750, 990, 0, "sit", "g2", { y: 0.05 });
+    this.sofaSeats(3, "office.room.game", "break", 1450, 1045, 0, 2.0, "sit", "g1", 1);
   }
 
   // ================================================================== agents
@@ -683,7 +686,7 @@ export class OfficeScene3D {
     const t = a.tag, col = STATUS[a.data.status].color;
     const label = capLabel(officeLabel(a.data.name, a.data.role));
     if (t.name.textContent !== label) t.name.textContent = label;
-    t.el.title = a.data.name + " · " + STATUS[a.data.status].label;
+    t.el.title = a.data.name + " · " + tr(STATUS[a.data.status].labelKey);
     t.el.classList.toggle("sel", a === this.selected);
     t.el.classList.toggle("dim", a.data.status === "offline");
     t.dot.style.background = col;
@@ -1054,7 +1057,7 @@ export class OfficeScene3D {
     const a = this.buildAgent(d, desk);
     a.tag.el.addEventListener("click", () => { this.select(a.data.id); this.opts.onSelect?.(a.data.id); });
     this.agents.push(a); this.byId.set(id, a);
-    if (a.orb) { // Claude CLI floats in the Lantai 2 work-area corner; its desk stays reserved.
+    if (a.orb) { // Claude CLI floats in the floor 2 work-area corner; its desk stays reserved.
       const ds = this.spots.filter((x) => x.use[0] === "desk"), s = ds[a.deskIdx % ds.length];
       this.claim(a, s); a.floor = 2; this.th.floors[2].add(a.group);
       a.group.position.set(ORB_POS.x, FT, ORB_POS.z); a.atSpot = true; this.deskGlow(a); this.ctoFX(a);
@@ -1137,7 +1140,7 @@ export class OfficeScene3D {
     m.emissiveIntensity = on ? 0.9 : 1;
   }
   /** Private-room monitor + desk lamp: on only while the seat owner is seated at their node and status is working.
-   *  Seat "cto" → Ruang CTO, seat "coo" → Ruang COO. No-op for agents without a seat. */
+   *  Seat "cto" → CTO office, seat "coo" → COO office. No-op for agents without a seat. */
   private ctoFX(a: Agent3D) {
     const cfg = a.data.seat ? SEAT_FX[a.data.seat] : undefined;
     if (!cfg) return;
@@ -1231,29 +1234,29 @@ export class OfficeScene3D {
     else if (a.pose === "lie") a.zzz.position.y = 0.75 + Math.sin(ph * 0.25) * 0.08;
   }
   private locText(a: Agent3D) {
-    if (a.orb) return "Area Kerja Agen, lantai 2";
-    if (a.terminal) return "Area Kerja Agen · OpenCode, lantai 2";
-    // Seat-holders (e.g. seat "coo" → Ruang COO) get their room from the spot itself: "Ruang COO, lantai 2".
+    if (a.orb) return tr("office.loc.claude");
+    if (a.terminal) return tr("office.loc.opencode");
+    // Seat-holders (e.g. seat "coo" → COO office) get their room from the spot itself: "COO Office, floor 2".
     const s = a.spot; if (!s) return "–";
-    return (a.atSpot ? "" : "Menuju ") + s.room + ", lantai " + s.floor;
+    return tr(a.atSpot ? "office.loc.at" : "office.loc.heading", { room: tr(s.room), floor: s.floor });
   }
 
   // ================================================================== roster + detail panel (DOM)
   private buildPanel() {
     const root = el("aside", "ov o3d-roster");
-    root.setAttribute("aria-label", "Daftar agent");
+    root.setAttribute("aria-label", tr("office.roster.aria"));
     const header = el("header"), title = el("h2"), tally = el("div", "o3d-tally");
     header.append(title, tally);
     const list = el("ul", "o3d-list");
     const detail = el("section", "o3d-detail"); detail.hidden = true;
-    const h3 = el("h3"), dName = el("span"), close = el("button", "", "Tutup");
+    const h3 = el("h3"), dName = el("span"), close = el("button", "", tr("office.roster.close"));
     close.type = "button"; close.addEventListener("click", () => this.select(null));
     h3.append(dName, close);
     const dl = el("dl");
     detail.append(h3, dl);
     root.id = "o3d-roster-" + Math.random().toString(36).slice(2, 8);
-    // Tab bar right under the header: "Agen" (roster + detail, unchanged) and "Ruangan" (room shortcuts).
-    const tablist = el("div", "roster-tabs"); tablist.setAttribute("role", "tablist"); tablist.setAttribute("aria-label", "Panel kantor");
+    // Tab bar right under the header: "Agents" (roster + detail, unchanged) and "Rooms" (room shortcuts).
+    const tablist = el("div", "roster-tabs"); tablist.setAttribute("role", "tablist"); tablist.setAttribute("aria-label", tr("office.roster.tabsAria"));
     const mkTab = (key: RosterTab, label: string) => {
       const btn = el("button", "roster-tab-btn", label), pane = el("div", "roster-tab-pane");
       btn.type = "button"; btn.id = root.id + "-tab-" + key; pane.id = root.id + "-pane-" + key;
@@ -1263,7 +1266,7 @@ export class OfficeScene3D {
       tablist.appendChild(btn);
       return { btn, pane };
     };
-    this.tabs = { agents: mkTab("agents", "Agen"), rooms: mkTab("rooms", "Ruangan") };
+    this.tabs = { agents: mkTab("agents", tr("office.roster.tabAgents")), rooms: mkTab("rooms", tr("office.roster.tabRooms")) };
     const order: RosterTab[] = ["agents", "rooms"];
     tablist.addEventListener("keydown", (e) => {
       let k: RosterTab | null = null;
@@ -1296,7 +1299,7 @@ export class OfficeScene3D {
     ui.root.setAttribute("aria-hidden", open ? "false" : "true");
     ui.toggle.classList.toggle("closed", !open);
     ui.toggle.textContent = open ? "✕" : "☰";
-    ui.toggle.title = open ? "Sembunyikan daftar agent" : "Tampilkan daftar agent";
+    ui.toggle.title = tr(open ? "office.roster.hide" : "office.roster.show");
     ui.toggle.setAttribute("aria-label", ui.toggle.title);
     ui.toggle.setAttribute("aria-expanded", String(open));
   }
@@ -1321,14 +1324,14 @@ export class OfficeScene3D {
   }
   private renderRoster() {
     const { title, tally, list } = this.ui;
-    title.textContent = this.agents.length + " agent";
+    title.textContent = tr(this.agents.length === 1 ? "office.roster.countOne" : "office.roster.count", { n: this.agents.length });
     tally.textContent = "";
     const counts: Partial<Record<AgentStatus, number>> = {};
     this.agents.forEach((a) => { counts[a.data.status] = (counts[a.data.status] || 0) + 1; });
     (Object.keys(STATUS) as AgentStatus[]).forEach((k) => {
       if (!counts[k]) return;
       const s = el("span"), d = el("i", "o3d-dot"); d.style.background = STATUS[k].color;
-      s.append(d, document.createTextNode(counts[k] + " " + STATUS[k].label.toLowerCase())); tally.appendChild(s);
+      s.append(d, document.createTextNode(counts[k] + " " + tr(STATUS[k].labelKey).toLowerCase())); tally.appendChild(s);
     });
     const keepY = list.scrollTop, keepX = list.scrollLeft;
     list.textContent = "";
@@ -1336,7 +1339,7 @@ export class OfficeScene3D {
     GROUPS.forEach(([g, label]) => {
       const members = this.agents.filter((a) => this.groupOf(a) === g).sort((x, y) => x.deskIdx - y.deskIdx);
       if (!members.length) return;
-      const head = el("li", "o3d-group", label); head.setAttribute("role", "presentation"); list.appendChild(head);
+      const head = el("li", "o3d-group", typeof label === "string" ? label : tr(label.key)); head.setAttribute("role", "presentation"); list.appendChild(head);
       members.forEach((a) => this.renderRosterItem(a, list));
     });
     list.scrollTop = keepY; list.scrollLeft = keepX;
@@ -1353,10 +1356,10 @@ export class OfficeScene3D {
     const oc = a.data.id.startsWith("openclaw:");
     const engine = !!a.terminal;
     const fw = el("span", "o3d-fw " + (engine ? "badge-opencode" : oc ? "badge-openclaw" : "badge-hermes"), engine ? "OPC" : oc ? "OC" : "H");
-    fw.title = engine ? "OpenCode engine" : oc ? "OpenClaw agent" : "Hermes agent";
+    fw.title = tr(engine ? "office.roster.badgeOpencode" : oc ? "office.roster.badgeOpenclaw" : "office.roster.badgeHermes");
     const nm = el("span", "o3d-name"); nm.append(fw, el("span", "truncate", capLabel(a.data.name)));
     const who = el("span", "o3d-who"); who.appendChild(nm);
-    const sm = el("small", "", STATUS[a.data.status].label); sm.style.color = STATUS[a.data.status].color; who.appendChild(sm);
+    const sm = el("small", "", tr(STATUS[a.data.status].labelKey)); sm.style.color = STATUS[a.data.status].color; who.appendChild(sm);
     b.append(av, who, el("span", "o3d-where", this.locText(a)));
     b.addEventListener("click", () => { this.select(a.data.id); this.opts.onSelect?.(a.data.id); });
     li.appendChild(b); list.appendChild(li);
@@ -1367,13 +1370,13 @@ export class OfficeScene3D {
     detail.hidden = false;
     dName.textContent = a.data.name;
     const rows: [string, string, string?][] = [
-      ["Peran", a.data.role || "–"],
-      ["Status", STATUS[a.data.status].label, STATUS[a.data.status].color],
-      ["Lokasi", this.locText(a)],
-      ["Tugas", a.data.task || "–"],
-      ["Alasan", a.data.reason || "–"],
-      ["Aktivitas", a.data.lastActive && !isNaN(Date.parse(a.data.lastActive)) ? ago(Date.parse(a.data.lastActive)) : "–"],
-      ["Sejak", a.since ? ago(a.since) : "–"],
+      [tr("office.detail.role"), a.data.role || "–"],
+      [tr("office.detail.status"), tr(STATUS[a.data.status].labelKey), STATUS[a.data.status].color],
+      [tr("office.detail.location"), this.locText(a)],
+      [tr("office.detail.task"), a.data.task || "–"],
+      [tr("office.detail.reason"), a.data.reason || "–"],
+      [tr("office.detail.activity"), a.data.lastActive && !isNaN(Date.parse(a.data.lastActive)) ? ago(Date.parse(a.data.lastActive)) : "–"],
+      [tr("office.detail.since"), a.since ? ago(a.since) : "–"],
     ];
     dl.textContent = "";
     rows.forEach(([k, v, color]) => {
@@ -1398,19 +1401,20 @@ export class OfficeScene3D {
     try { localStorage.setItem(ROSTER_TAB_KEY, tab); } catch { /* storage unavailable */ }
     this.applyRosterTab();
   }
-  /** "Ruangan" tab body: rooms grouped per floor; click = fly to the room (switching floor if needed). */
+  /** "Rooms" tab body: rooms grouped per floor; click = fly to the room (switching floor if needed). */
   private buildRoomList(idBase: string) {
     const body = el("div", "room-list");
     this.roomEntries = [];
     for (const floor of [1, 2] as const) {
-      const sec = el("section"), label = el("p", "room-section-label", "Lantai " + floor), ul = el("ul");
+      const sec = el("section"), label = el("p", "room-section-label", tr("office.rooms.floor", { n: floor })), ul = el("ul");
       label.id = idBase + "-l" + floor; ul.setAttribute("aria-labelledby", label.id);
       ROOMS.forEach((r, i) => {
         if (r.floor !== floor) return;
         const li = el("li"), b = el("button", "room-entry"); b.type = "button";
         const ic = el("span", "room-icon", r.icon); ic.setAttribute("aria-hidden", "true");
-        b.append(ic, el("span", "room-name", r.name));
-        b.title = "Pindah kamera ke " + r.name + " (lantai " + floor + ")";
+        const name = tr(r.name);
+        b.append(ic, el("span", "room-name", name));
+        b.title = tr("office.rooms.goTo", { room: name, floor });
         b.addEventListener("click", () => this.goToRoom(i));
         this.roomEntries[i] = b; li.appendChild(b); ul.appendChild(li);
       });

@@ -4,6 +4,7 @@
 // - useApi(path, interval) shares one fetch/poll per path across all mounted components.
 
 import { useEffect, useSyncExternalStore } from "react";
+import { t as tr } from "../i18n";
 import type {
   AgentsResponse, CronJobsResponse, CronRunsResponse, DashboardSummary, GraphifyFindingsResponse,
   GraphifyJobResponse, GraphifyStatsResponse, GraphifyTopNodesResponse, KanbanResponse,
@@ -76,7 +77,7 @@ export async function apiGet<T>(path: string, opts: { token?: string; signal?: A
   if (res.status === 401) {
     // Only clear the stored token when it was the one used (not a candidate being validated).
     if (!opts.token) setToken(null);
-    throw new ApiError(401, "Unauthorized: token missing or rejected");
+    throw new ApiError(401, tr("common.err.unauthorized"));
   }
   if (!res.ok) {
     let detail = res.statusText;
@@ -114,7 +115,7 @@ export async function apiPost<T>(path: string, body?: unknown, opts: { token?: s
   connection.set(true);
   if (res.status === 401) {
     if (!opts.token) setToken(null);
-    throw new ApiError(401, "Unauthorized: token missing or rejected");
+    throw new ApiError(401, tr("common.err.unauthorized"));
   }
   let json: unknown = null;
   try { json = await res.json(); } catch { /* no/invalid body */ }

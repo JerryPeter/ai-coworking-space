@@ -6,10 +6,11 @@ import json
 import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from api.sources.usage import get_usage_summary, opencode_model  # noqa: E402
+from api.sources.usage import get_limits, get_usage_summary, opencode_model  # noqa: E402
 
 
 def main() -> int:
@@ -31,6 +32,23 @@ def main() -> int:
         assert opencode_model(f) == {"available": True, "provider": "p", "model": "m", "source": str(f), "error": None}
         f.write_text("not json")
         assert opencode_model(f)["available"] is False
+
+    # stable codes next to the (English) human text, for frontend translation
+    oc = d["opencode"]
+    assert oc["note_code"] == "opencode_no_usage_log", oc
+    assert oc["note"] == "OpenCode keeps no usage log; cost is not tracked.", oc
+    with patch("api.sources.usage.subprocess.run", side_effect=OSError("no hermes")):
+        lim = get_limits()
+    assert lim["opencode"]["unavailable_code"] == "opencode_no_limits", lim
+    assert lim["opencode"]["unavailable_reason"] == "OpenCode keeps no readable limit data", lim
+    assert lim["claude"]["available"] is False, lim
+    assert lim["claude"]["unavailable_reason"] == "Failed to fetch", lim
+    assert lim["claude"]["unavailable_code"] == "claude_fetch_failed", lim
+    fake = MagicMock(returncode=0, stdout=json.dumps({"provider": "anthropic", "unavailable_reason": "no oauth"}))
+    with patch("api.sources.usage.subprocess.run", return_value=fake):
+        lim = get_limits()
+    assert lim["claude"]["unavailable_reason"] == "no oauth", lim
+    assert lim["claude"]["unavailable_code"] is None, lim
 
     print(json.dumps({"totals": t, "by_model": d["by_model"], "by_profile": d["by_profile"],
                       "active_sessions": d["active_sessions"], "opencode": d["opencode"],

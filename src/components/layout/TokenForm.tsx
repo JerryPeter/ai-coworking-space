@@ -3,6 +3,7 @@
 import { Box, CircleExclamationPoint, KeyRound } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { ApiError, apiGet, setToken } from "../../api/client";
+import { t } from "../../i18n";
 
 export function TokenForm({ expired = false }: { expired?: boolean }) {
   const [value, setValue] = useState("");
@@ -12,7 +13,7 @@ export function TokenForm({ expired = false }: { expired?: boolean }) {
   async function submit(e: FormEvent) {
     e.preventDefault();
     const token = value.trim();
-    if (!token) { setError("Enter the API token."); return; }
+    if (!token) { setError(t("common.token.enter")); return; }
     setBusy(true);
     setError(null);
     try {
@@ -21,9 +22,9 @@ export function TokenForm({ expired = false }: { expired?: boolean }) {
     } catch (err) {
       const status = err instanceof ApiError ? err.status : -1;
       setError(
-        status === 401 ? "Token rejected by the API (401). Check MISSION_CONTROL_V2_API_TOKEN in .env."
-          : status === 0 ? "Can't reach Agent Control Center API on :8742."
-          : `Unexpected response: ${(err as Error).message}`,
+        status === 401 ? t("common.token.rejected")
+          : status === 0 ? t("common.shell.outage")
+          : t("common.token.unexpected", { message: (err as Error).message }),
       );
     } finally {
       setBusy(false);
@@ -39,11 +40,11 @@ export function TokenForm({ expired = false }: { expired?: boolean }) {
           <span className="brand-tag">v2</span>
         </div>
         <div>
-          <div className="lg semibold row"><KeyRound size={18} className="muted" /> API token required</div>
+          <div className="lg semibold row"><KeyRound size={18} className="muted" /> {t("common.token.required")}</div>
           <p className="sm secondary" style={{ marginTop: 4 }}>
             {expired
-              ? "The stored token was rejected (401) and has been cleared. Enter the current token to continue."
-              : "Every /api request needs the bearer token from this project's .env file."}
+              ? t("common.token.expired")
+              : t("common.token.needed")}
           </p>
         </div>
         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
@@ -64,12 +65,12 @@ export function TokenForm({ expired = false }: { expired?: boolean }) {
             <div id="mc-token-err" className="field-error" role="alert"><CircleExclamationPoint size={12} /> {error}</div>
           ) : (
             <div id="mc-token-hint" className="xs muted">
-              Stored in this browser only (localStorage <code className="inline-code">mc.token</code>).
+              {t("common.token.storedBefore")}<code className="inline-code">mc.token</code>{t("common.token.storedAfter")}
             </div>
           )}
         </div>
         <button className="btn btn-primary" type="submit" disabled={busy} style={{ justifyContent: "center", height: 36 }}>
-          {busy ? "Checking…" : "Connect"}
+          {busy ? t("common.token.checking") : t("common.token.connect")}
         </button>
       </form>
     </div>

@@ -98,16 +98,22 @@ def get_limits() -> dict:
                 "resets_at": w.get("resets_at"),
             })
 
+    claude_reason = claude_data.get("unavailable_reason") if claude_data else "Failed to fetch"
+    claude_code = claude_data.get("unavailable_code") if claude_data else "claude_fetch_failed"
     return {
         "claude": {
             "provider": claude_data.get("provider") if claude_data else "anthropic",
             "windows": claude_windows,
             "available": bool(claude_windows),
-            "unavailable_reason": claude_data.get("unavailable_reason") if claude_data else "Failed to fetch",
+            # Human text stays (English / as reported by hermes); `unavailable_code` is a stable code the
+            # frontend translates when it knows it (null = no known code, show the text as-is).
+            "unavailable_reason": claude_reason,
+            "unavailable_code": claude_code if isinstance(claude_code, str) and claude_code else None,
         },
         "opencode": {
             "available": False,
-            "unavailable_reason": "OpenCode tidak menyimpan data limit yang dapat dibaca",
+            "unavailable_reason": "OpenCode keeps no readable limit data",
+            "unavailable_code": "opencode_no_limits",
         },
     }
 
@@ -163,7 +169,8 @@ def get_usage_summary(days: int = 30) -> dict:
         "active_sessions": active_total,
         "profiles": profiles_meta,
         "opencode": {**opencode_model(), "cost_available": False,
-                     "note": "OpenCode tidak menyimpan usage log; biaya tidak dilacak."},
+                     "note": "OpenCode keeps no usage log; cost is not tracked.",
+                     "note_code": "opencode_no_usage_log"},
         "source": "~/.hermes/profiles/*/state.db + ~/.hermes/state.db: sessions (tokens, estimated_cost_usd); "
                   "active = live leases in <profile>/runtime/active_sessions.json; "
                   "OpenCode model from ~/.local/state/opencode/model.json",

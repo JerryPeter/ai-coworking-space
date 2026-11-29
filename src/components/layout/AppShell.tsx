@@ -1,31 +1,37 @@
 // App shell (spec 4.4 + 5.1): fixed sidebar, sticky top bar, scrolling content.
 import {
-  Activity, Box, Brain, CalendarDays, LayoutDashboard, LogOut, Moon, Network, PanelLeftClose, PanelLeftOpen,
+  Activity, Box, Brain, CalendarDays, Languages, LayoutDashboard, LogOut, Moon, Network, PanelLeftClose, PanelLeftOpen,
   RefreshCw, SquareKanban, Sun, TriangleExclamationPoint, Users, Workflow, Zap,
 } from "lucide-react";
 import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { checkHealth, endpoints, refetchAll, setToken, useApi, useConnection } from "../../api/client";
+import { getLocale, getServerLocale, LOCALE_NAMES, setUserLocale, t, type Locale, type TKey } from "../../i18n";
 import { cronHealth } from "../../lib/derive";
 import { href, navigate, useRoute, type ViewId } from "../../lib/router";
 import { clock, relative, useNow } from "../../lib/time";
 import { useTheme } from "../../theme/ThemeProvider";
 import { StatusBadge } from "../ui/StatusBadge";
 
-interface NavDef { id: ViewId; label: string; title: string; Icon: ComponentType<{ size?: number; className?: string }>; key: string }
+interface NavDef { id: ViewId; labelKey: TKey; titleKey: TKey; Icon: ComponentType<{ size?: number; className?: string }>; key: string }
 export const NAV: NavDef[] = [
-  { id: "dashboard", label: "Dashboard", title: "Dashboard", Icon: LayoutDashboard, key: "d" },
-  { id: "agents", label: "Agents", title: "Agents", Icon: Users, key: "a" },
-  { id: "tasks", label: "Task Board", title: "Task Board", Icon: SquareKanban, key: "t" },
-  { id: "calendar", label: "Calendar", title: "Calendar", Icon: CalendarDays, key: "c" },
-  { id: "activity", label: "Activity", title: "Activity", Icon: Activity, key: "v" },
-  { id: "memory", label: "Memory", title: "Memory & Knowledge", Icon: Brain, key: "m" },
-  { id: "workflow", label: "Workflow", title: "Alur Kerja Tim", Icon: Workflow, key: "w" },
-  { id: "graphify", label: "Graphify", title: "Graphify — Knowledge Graph", Icon: Network, key: "G" },
-  { id: "token-monitor", label: "Token Monitor", title: "Token Monitor", Icon: Zap, key: "k" },
-  { id: "office", label: "3D Office", title: "3D Office", Icon: Box, key: "o" },
+  { id: "dashboard", labelKey: "common.nav.dashboard", titleKey: "common.nav.dashboard", Icon: LayoutDashboard, key: "d" },
+  { id: "agents", labelKey: "common.nav.agents", titleKey: "common.nav.agents", Icon: Users, key: "a" },
+  { id: "tasks", labelKey: "common.nav.tasks", titleKey: "common.nav.tasks", Icon: SquareKanban, key: "t" },
+  { id: "calendar", labelKey: "common.nav.calendar", titleKey: "common.nav.calendar", Icon: CalendarDays, key: "c" },
+  { id: "activity", labelKey: "common.nav.activity", titleKey: "common.nav.activity", Icon: Activity, key: "v" },
+  { id: "memory", labelKey: "common.nav.memory", titleKey: "common.nav.memoryTitle", Icon: Brain, key: "m" },
+  { id: "workflow", labelKey: "common.nav.workflow", titleKey: "common.nav.workflowTitle", Icon: Workflow, key: "w" },
+  { id: "graphify", labelKey: "common.nav.graphify", titleKey: "common.nav.graphifyTitle", Icon: Network, key: "G" },
+  { id: "token-monitor", labelKey: "common.nav.tokenMonitor", titleKey: "common.nav.tokenMonitor", Icon: Zap, key: "k" },
+  { id: "office", labelKey: "common.nav.office", titleKey: "common.nav.office", Icon: Box, key: "o" },
 ];
 
 const POLL_MS = 30_000;
+
+/** Switch the UI language for this browser. Choosing the server's locale drops the override again. */
+function switchLocale(next: Locale) {
+  setUserLocale(next === getServerLocale() ? null : next);
+}
 const SIDEBAR_KEY = "mc.sidebar.collapsed";
 
 function useViewportWidth() {
@@ -107,7 +113,7 @@ export function AppShell({ children, subtitle }: { children: ReactNode; subtitle
 
   return (
     <div className="shell">
-      <aside className={`sidebar${collapsed ? " collapsed" : ""}${narrow ? " overlay" : ""}`} aria-label="Primary">
+      <aside className={`sidebar${collapsed ? " collapsed" : ""}${narrow ? " overlay" : ""}`} aria-label={t("common.shell.primaryNav")}>
         <div className="sidebar-brand">
           <span className="brand-mark"><Box size={16} /></span>
           <span className="brand-name fade-label">Agent Control Center</span>
@@ -116,49 +122,59 @@ export function AppShell({ children, subtitle }: { children: ReactNode; subtitle
         <nav className="nav">
           {NAV.map((n) => (
             <NavItem key={n.id} def={n} active={view === n.id} collapsed={collapsed}
-              badge={n.id === "dashboard" && failing > 0 ? <span className="nav-badge-dot" title={`${failing} failing cron job${failing > 1 ? "s" : ""}`} /> : n.id === "tasks" && openTasks ? <span className="nav-count">{openTasks}</span> : null}
+              badge={n.id === "dashboard" && failing > 0 ? <span className="nav-badge-dot" title={t(failing > 1 ? "common.shell.failingCronOther" : "common.shell.failingCronOne", { n: failing })} /> : n.id === "tasks" && openTasks ? <span className="nav-count">{openTasks}</span> : null}
               onNavigate={() => { if (narrow) setNarrowExpanded(false); }} />
           ))}
         </nav>
         <div className="sidebar-spacer" />
         <div className="sidebar-footer">
-          <div className="api-line" title={conn.reachable === false ? "API unreachable" : conn.reachable ? "API reachable" : "Checking API"}>
+          <div className="api-line" title={t(conn.reachable === false ? "common.shell.apiUnreachable" : conn.reachable ? "common.shell.apiReachable" : "common.shell.apiChecking")}>
             <span className="dot" style={{ background: conn.reachable === false ? "var(--outcome-failed)" : conn.reachable ? "var(--status-online)" : "var(--status-unknown)" }} />
             <span className="fade-label">API :8742</span>
           </div>
-          <button className="nav-item" style={{ margin: "2px 0" }} onClick={() => setToken(null)} title="Forget token">
-            <LogOut size={18} className="nav-icon" /><span className="fade-label">Forget token</span>
+          <button className="nav-item" style={{ margin: "2px 0" }} onClick={() => setToken(null)} title={t("common.shell.forgetToken")}>
+            <LogOut size={18} className="nav-icon" /><span className="fade-label">{t("common.shell.forgetToken")}</span>
           </button>
-          <button className="nav-item" style={{ margin: "2px 0" }} onClick={toggleSidebar} aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"} title="Toggle sidebar ( [ )">
+          <button className="nav-item" style={{ margin: "2px 0" }} onClick={toggleSidebar} aria-label={t(collapsed ? "common.shell.expandSidebar" : "common.shell.collapseSidebar")} title={t("common.shell.toggleSidebar")}>
             {collapsed ? <PanelLeftOpen size={18} className="nav-icon" /> : <PanelLeftClose size={18} className="nav-icon" />}
-            <span className="fade-label">Collapse</span>
+            <span className="fade-label">{t("common.shell.collapse")}</span>
           </button>
         </div>
       </aside>
 
       <div className={`main${collapsed || narrow ? " collapsed" : ""}`}>
         <header className="topbar">
-          <h1 className="topbar-title">{navDef.title}{subtitle && <span className="topbar-sub">{subtitle}</span>}</h1>
+          <h1 className="topbar-title">{t(navDef.titleKey)}{subtitle && <span className="topbar-sub">{subtitle}</span>}</h1>
           <div className="topbar-spacer" />
-          {gatewayStatus === "online" && <StatusBadge status="online" label="Gateway online" title="A profile's gateway.lock pid is alive (verified via /proc)" />}
-          {gatewayStatus === "offline" && <StatusBadge status="offline" label="Gateway offline" />}
-          {gatewayStatus === "unknown" && <StatusBadge status="unknown" label="Gateway unknown" />}
+          {gatewayStatus === "online" && <StatusBadge status="online" label={t("common.shell.gatewayOnline")} title={t("common.shell.gatewayOnlineTip")} />}
+          {gatewayStatus === "offline" && <StatusBadge status="offline" label={t("common.shell.gatewayOffline")} />}
+          {gatewayStatus === "unknown" && <StatusBadge status="unknown" label={t("common.shell.gatewayUnknown")} />}
           <div className={`freshness${down ? " down" : stale ? " stale" : ""}`}>
-            <button className="icon-btn" aria-label="Refresh now" title="Refresh now" onClick={() => { void checkHealth(); refetchAll(); }}>
+            <button className="icon-btn" aria-label={t("common.shell.refreshNow")} title={t("common.shell.refreshNow")} onClick={() => { void checkHealth(); refetchAll(); }}>
               <RefreshCw size={16} className={conn.fetching > 0 ? "spin" : undefined} />
             </button>
-            <span className="tabular" title={conn.lastSuccess ? `Last successful fetch ${clock(conn.lastSuccess)}` : undefined}>
-              {conn.lastSuccess == null ? "Loading…" : stale || down ? `Stale · ${relative(conn.lastSuccess, now)}` : `Updated ${relative(conn.lastSuccess, now)}`}
+            <span className="tabular" title={conn.lastSuccess ? t("common.shell.lastFetch", { time: clock(conn.lastSuccess) }) : undefined}>
+              {conn.lastSuccess == null ? t("common.shell.loading") : t(stale || down ? "common.shell.stale" : "common.shell.updated", { rel: relative(conn.lastSuccess, now) })}
             </span>
           </div>
-          <button className="icon-btn" onClick={toggle} aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`} title="Toggle theme">
+          {(() => {
+            const cur = getLocale(), next: Locale = cur === "en" ? "id" : "en";
+            const label = t("common.shell.language", { current: LOCALE_NAMES[cur], next: LOCALE_NAMES[next] });
+            return (
+              <button className="icon-btn" onClick={() => switchLocale(next)} aria-label={label} title={label}
+                style={{ width: "auto", padding: "0 8px", display: "inline-flex", alignItems: "center", gap: 4, fontSize: 12, fontWeight: 600 }}>
+                <Languages size={16} />{cur.toUpperCase()}
+              </button>
+            );
+          })()}
+          <button className="icon-btn" onClick={toggle} aria-label={t(theme === "dark" ? "common.shell.switchToLight" : "common.shell.switchToDark")} title={t("common.shell.toggleTheme")}>
             {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
           </button>
         </header>
         {down && (
           <div className="outage-banner" role="alert">
             <TriangleExclamationPoint size={16} />
-            Can't reach Agent Control Center API on :8742.{conn.lastSuccess ? ` Showing last data from ${clock(conn.lastSuccess)}.` : ""}
+            {t("common.shell.outage")}{conn.lastSuccess ? t("common.shell.outageLast", { time: clock(conn.lastSuccess) }) : ""}
           </div>
         )}
         <main key={view} className={`content${view === "office" ? " flush" : ""}${down ? " dimmed" : ""}`}>
@@ -183,11 +199,11 @@ function NavItem({ def, active, collapsed, badge, onNavigate }: { def: NavDef; a
   const hide = () => { if (timer.current) window.clearTimeout(timer.current); setTip(null); };
   return (
     <a ref={ref} href={href(def.id)} className={`nav-item${active ? " active" : ""}`} aria-current={active ? "page" : undefined}
-      aria-label={collapsed ? def.label : undefined} onMouseEnter={show} onMouseLeave={hide} onFocus={show} onBlur={hide} onClick={onNavigate}>
+      aria-label={collapsed ? t(def.labelKey) : undefined} onMouseEnter={show} onMouseLeave={hide} onFocus={show} onBlur={hide} onClick={onNavigate}>
       <def.Icon size={18} className="nav-icon" />
-      <span className="fade-label">{def.label}</span>
+      <span className="fade-label">{t(def.labelKey)}</span>
       {badge}
-      {tip != null && collapsed && <span className="nav-tip" style={{ top: tip }}>{def.label}</span>}
+      {tip != null && collapsed && <span className="nav-tip" style={{ top: tip }}>{t(def.labelKey)}</span>}
     </a>
   );
 }

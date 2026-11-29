@@ -1,5 +1,6 @@
 // Code / memory block (spec 5.8). MEMORY.md is split on lines containing only "§".
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { t as tr } from "../i18n";
 import { CopyButton } from "./ui/States";
 
 export function splitEntries(content: string): string[] {
@@ -24,8 +25,8 @@ export function MemoryBlock({
     <div className="codeblock">
       <div className="codeblock-head">
         <span className="path truncate" title={path}>{path}</span>
-        {sizeBytes != null && <span className="xs muted tabular" title="Budget limit isn't exposed by the API, so no usage meter">{sizeBytes.toLocaleString()} bytes{entries ? ` · ${list.length} ${list.length === 1 ? "entry" : "entries"}` : ""}</span>}
-        <CopyButton text={content} label="Copy file contents" />
+        {sizeBytes != null && <span className="xs muted tabular" title={tr("common.mem.budgetTip")}>{tr("common.mem.bytes", { n: sizeBytes.toLocaleString() })}{entries ? tr(list.length === 1 ? "common.mem.entryOne" : "common.mem.entryOther", { n: list.length }) : ""}</span>}
+        <CopyButton text={content} label={tr("common.mem.copyFile")} />
       </div>
       {strip}
       <div ref={body} className={`codeblock-body${tall && !all ? " limited" : ""}`}>
@@ -38,7 +39,7 @@ export function MemoryBlock({
         )}
       </div>
       {tall && !all && (
-        <div className="show-all"><button className="btn-text btn" onClick={() => setAll(true)}>Show all ({lines} lines)</button></div>
+        <div className="show-all"><button className="btn-text btn" onClick={() => setAll(true)}>{tr("common.mem.showAll", { n: lines })}</button></div>
       )}
     </div>
   );

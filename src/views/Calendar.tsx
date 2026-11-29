@@ -12,10 +12,10 @@ import { runOutcome, runTime, type Outcome } from "../lib/derive";
 import { setParams, useRoute } from "../lib/router";
 import { clock, dayKey, startOfDay, toDate, useNow } from "../lib/time";
 import { AGENTS, color, identity } from "../theme/agents";
+import { fmtDate, t, type TKey } from "../i18n";
 
 type Mode = "month" | "week";
 const MODE_KEY = "mc.calendar.mode";
-const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const RANK: Record<Outcome, number> = { failed: 0, running: 1, success: 2, scheduled: 3 };
 const OC_VAR: Record<Outcome, string> = { failed: "--outcome-failed", running: "--outcome-running", success: "--outcome-success", scheduled: "--outcome-scheduled" };
 const HOUR_PX = 48;
@@ -28,6 +28,14 @@ function mondayOf(d: Date) {
   return x;
 }
 function addDays(d: Date, n: number) { const x = new Date(d); x.setDate(x.getDate() + n); return x; }
+/** Mon..Sun short names in the active locale (computed at render, never at import). */
+function weekdayNames() {
+  const mon = mondayOf(new Date());
+  return Array.from({ length: 7 }, (_, i) => fmtDate(addDays(mon, i), { weekday: "short" }));
+}
+const outcomeKey = (o: Outcome) => `views.calendar.outcome.${o}` as TKey;
+const outcomeLower = (o: Outcome) => t(`views.calendar.outcomeLower.${o}` as TKey);
+const jobLabel = (name: string | undefined, id: string) => name ?? t("views.calendar.jobN", { id });
 
 /** Projected future occurrences for interval jobs between from..to (honest: derived from schedule). */
 function projections(jobs: CronJob[], from: Date, to: Date, now: number): Occ[] {
@@ -90,8 +98,8 @@ export default function Calendar() {
   };
   const step = (dir: number) => setAnchor((a) => mode === "month" ? new Date(a.getFullYear(), a.getMonth() + dir, 1) : addDays(a, 7 * dir));
   const title = mode === "month"
-    ? anchor.toLocaleDateString("en-GB", { month: "long", year: "numeric" })
-    : `${gridStart.toLocaleDateString("en-GB", { day: "numeric", month: "short" })} – ${addDays(gridStart, 6).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}`;
+    ? fmtDate(anchor, { month: "long", year: "numeric" })
+    : `${fmtDate(gridStart, { day: "numeric", month: "short" })} – ${fmtDate(addDays(gridStart, 6), { day: "numeric", month: "short", year: "numeric" })}`;
 
   const loading = jobsR.loading || runsR.loading;
   const error = jobsR.error ?? runsR.error;
@@ -100,35 +108,35 @@ export default function Calendar() {
   return (
     <>
       <div className="cal-head">
-        <button className="icon-btn" aria-label="Previous" onClick={() => step(-1)}><ChevronLeft size={18} /></button>
-        <button className="icon-btn" aria-label="Next" onClick={() => step(1)}><ChevronRight size={18} /></button>
+        <button className="icon-btn" aria-label={t("views.calendar.previous")} onClick={() => step(-1)}><ChevronLeft size={18} /></button>
+        <button className="icon-btn" aria-label={t("views.calendar.next")} onClick={() => step(1)}><ChevronRight size={18} /></button>
         <span className="cal-title">{title}</span>
-        <button className="btn btn-secondary" onClick={() => setAnchor(startOfDay(new Date()))}>Today</button>
+        <button className="btn btn-secondary" onClick={() => setAnchor(startOfDay(new Date()))}>{t("views.today")}</button>
         <div style={{ flex: 1 }} />
-        <div className="segmented" role="group" aria-label="Calendar mode">
-          <button aria-pressed={mode === "month"} onClick={() => setMode("month")}>Month</button>
-          <button aria-pressed={mode === "week"} onClick={() => setMode("week")}>Week</button>
+        <div className="segmented" role="group" aria-label={t("views.calendar.mode")}>
+          <button aria-pressed={mode === "month"} onClick={() => setMode("month")}>{t("views.calendar.month")}</button>
+          <button aria-pressed={mode === "week"} onClick={() => setMode("week")}>{t("views.calendar.week")}</button>
         </div>
-        <div className="chips" role="group" aria-label="Filter by agent">
+        <div className="chips" role="group" aria-label={t("views.calendar.filterAgent")}>
           {AGENTS.map((a) => (
             <button key={a.id} className="chip" aria-pressed={agentsFilter.includes(a.id)} onClick={() => toggleAgent(a.id)}>
               <span className="dot" style={{ background: color(a.id) }} />{a.shortName}
             </button>
           ))}
         </div>
-        <div className="legend" aria-label="Legend">
+        <div className="legend" aria-label={t("views.calendar.legend")}>
           {(["success", "failed", "running"] as Outcome[]).map((o) => (
-            <span key={o}><span className="swatch" style={{ background: `var(${OC_VAR[o]})` }} />{o[0].toUpperCase() + o.slice(1)}</span>
+            <span key={o}><span className="swatch" style={{ background: `var(${OC_VAR[o]})` }} />{t(outcomeKey(o))}</span>
           ))}
-          <span><span className="swatch" style={{ border: "1px dashed var(--outcome-scheduled)" }} />Scheduled</span>
+          <span><span className="swatch" style={{ border: "1px dashed var(--outcome-scheduled)" }} />{t("views.calendar.outcome.scheduled")}</span>
         </div>
       </div>
 
-      {error ? <ErrorPanel what="cron data" error={error} onRetry={() => { void refetch(endpoints.cronJobs); void refetch(endpoints.cronRuns); }} />
+      {error ? <ErrorPanel what={t("views.what.cronData")} error={error} onRetry={() => { void refetch(endpoints.cronJobs); void refetch(endpoints.cronRuns); }} />
         : loading ? <Skeleton h={560} r={12} />
         : mode === "month" ? (
           <div className="month">
-            {WEEKDAYS.map((d) => <div key={d} className="month-wd">{d}</div>)}
+            {weekdayNames().map((d, i) => <div key={i} className="month-wd">{d}</div>)}
             {Array.from({ length: gridDays }, (_, i) => {
               const d = addDays(gridStart, i);
               return <DayCell key={i} d={d} inMonth={d.getMonth() === anchor.getMonth()} occs={byDay.get(dayKey(d)) ?? []} now={now} />;
@@ -150,10 +158,10 @@ function CalEmpty({ filtered }: { filtered: string[] }) {
   return (
     <div className="cal-empty">
       <div className="card">
-        <EmptyState icon={<CalendarX size={48} />} title="No scheduled jobs"
+        <EmptyState icon={<CalendarX size={48} />} title={t("views.calendar.noJobs")}
           body={filtered.length === 1
-            ? `${identity(filtered[0]).displayName} has no cron jobs in this period.`
-            : <>Cron jobs from all Hermes profiles appear here. Create one with <code className="inline-code">hermes cron</code>.</>} />
+            ? t("views.calendar.agentNoJobs", { name: identity(filtered[0]).displayName })
+            : <>{t("views.calendar.allProfilesNote")} <code className="inline-code">hermes cron</code>.</>} />
       </div>
     </div>
   );
@@ -172,9 +180,9 @@ function aggregate(occs: Occ[]): Agg[] {
   return [...m.values()].sort((a, b) => RANK[a.worst] - RANK[b.worst]);
 }
 function aggTip(a: Agg) {
-  const parts = [`${a.n} run${a.n === 1 ? "" : "s"}`];
-  (["success", "failed", "running", "scheduled"] as Outcome[]).forEach((o) => { if (a.counts[o]) parts.push(`${a.counts[o]} ${o}`); });
-  const name = a.job?.name ?? `job ${a.jobId} (no longer in jobs.json)`;
+  const parts = [t(a.n === 1 ? "views.calendar.runsOne" : "views.calendar.runsOther", { n: a.n })];
+  (["success", "failed", "running", "scheduled"] as Outcome[]).forEach((o) => { if (a.counts[o]) parts.push(t(`views.calendar.outcomeCount.${o}` as TKey, { n: a.counts[o] })); });
+  const name = a.job?.name ?? t("views.calendar.jobGone", { id: a.jobId });
   return `${name} (${identity(a.profile).shortName}): ${parts.join(" · ")}`;
 }
 
@@ -185,7 +193,7 @@ function Chip({ a }: { a: Agg }) {
       style={{ ["--oc" as string]: `var(${OC_VAR[a.worst]})`, ["--oc-subtle" as string]: `var(${OC_VAR[a.worst]}-subtle)` }}
       onClick={() => setParams({ job: a.key })}>
       <span className="dot" style={{ background: color(a.profile) }} />
-      <span className="truncate">{a.job?.name ?? `job ${a.jobId}`}</span>
+      <span className="truncate">{jobLabel(a.job?.name, a.jobId)}</span>
       {a.n > 1 && <span className="n">×{a.n}</span>}
     </button>
   );
@@ -199,11 +207,11 @@ function DayCell({ d, inMonth, occs, now }: { d: Date; inMonth: boolean; occs: O
     <div className={`day${inMonth ? "" : " out"}${fail ? " has-fail" : ""}${today ? " today" : ""}`}>
       <div className="day-top">
         <span className="day-num">{d.getDate()}</span>
-        {fail && <span className="fail-dot" title="At least one failed run" />}
+        {fail && <span className="fail-dot" title={t("views.calendar.failedRunTitle")} />}
       </div>
       {aggs.slice(0, 3).map((a) => <Chip key={a.key} a={a} />)}
-      {aggs.length > 3 && <button className="more-link" onClick={() => setParams({ day: dayKey(d) })}>+{aggs.length - 3} more</button>}
-      {aggs.length > 0 && aggs.length <= 3 && <button className="sr-only" onClick={() => setParams({ day: dayKey(d) })}>Open day</button>}
+      {aggs.length > 3 && <button className="more-link" onClick={() => setParams({ day: dayKey(d) })}>{t("views.calendar.more", { n: aggs.length - 3 })}</button>}
+      {aggs.length > 0 && aggs.length <= 3 && <button className="sr-only" onClick={() => setParams({ day: dayKey(d) })}>{t("views.calendar.openDay")}</button>}
     </div>
   );
 }
@@ -212,19 +220,19 @@ function DayDrawer({ day, occs }: { day: string; occs: Occ[] }) {
   const d = new Date(`${day}T00:00:00`);
   const sorted = [...occs].sort((a, b) => a.time.getTime() - b.time.getTime());
   return (
-    <Drawer open onClose={() => setParams({ day: null })} title={d.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })} subtitle={`${occs.length} runs`}>
+    <Drawer open onClose={() => setParams({ day: null })} title={fmtDate(d, { weekday: "long", day: "numeric", month: "long" })} subtitle={t(occs.length === 1 ? "views.calendar.drawerRunsOne" : "views.calendar.drawerRunsOther", { n: occs.length })}>
       {aggregate(occs).map((a) => (
         <div key={a.key} className="section">
           <button className="row btn-text btn" style={{ padding: 0 }} onClick={() => setParams({ day: null, job: a.key })}>
-            <span className="dot" style={{ background: color(a.profile) }} />{a.job?.name ?? `job ${a.jobId}`}
+            <span className="dot" style={{ background: color(a.profile) }} />{jobLabel(a.job?.name, a.jobId)}
           </button>
           <div className="xs muted">{aggTip(a)}</div>
           {sorted.filter((o) => `${o.profile}:${o.jobId}` === a.key).map((o, i) => (
-            <div key={i} className="list-row"><OutcomeIcon o={o.outcome} size={14} /><span className="tabular">{clock(o.time)}</span><span className="xs muted truncate">{o.outcome === "scheduled" ? "scheduled (projected)" : o.run?.error ?? o.outcome}</span></div>
+            <div key={i} className="list-row"><OutcomeIcon o={o.outcome} size={14} /><span className="tabular">{clock(o.time)}</span><span className="xs muted truncate">{o.outcome === "scheduled" ? t("views.calendar.projected") : o.run?.error ?? outcomeLower(o.outcome)}</span></div>
           ))}
         </div>
       ))}
-      {!occs.length && <p className="sm muted">No runs this day.</p>}
+      {!occs.length && <p className="sm muted">{t("views.calendar.noRunsDay")}</p>}
     </Drawer>
   );
 }
@@ -239,7 +247,7 @@ function WeekView({ start, occs, now }: { start: Date; occs: Occ[]; now: number 
       <div className="week-hdr" />
       {days.map((d) => (
         <div key={d.toISOString()} className={`week-hdr${dayKey(d) === dayKey(nowD) ? " today" : ""}`}>
-          {d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric" })}
+          {fmtDate(d, { weekday: "short", day: "numeric" })}
         </div>
       ))}
       <div className="week-body" ref={scroller}>
@@ -260,7 +268,7 @@ function WeekView({ start, occs, now }: { start: Date; occs: Occ[]; now: number 
                 const sched = o.outcome === "scheduled";
                 return (
                   <button key={i} type="button" className={`week-block${sched ? " sched" : ""}`}
-                    title={`${o.job?.name ?? `job ${o.jobId}`} · ${clock(o.time)} · ${o.outcome}${o.run?.error ? ` · ${o.run.error}` : ""}`}
+                    title={`${jobLabel(o.job?.name, o.jobId)} · ${clock(o.time)} · ${outcomeLower(o.outcome)}${o.run?.error ? ` · ${o.run.error}` : ""}`}
                     onClick={() => setParams({ job: `${o.profile}:${o.jobId}` })}
                     style={{
                       top: (mins / 60) * HOUR_PX, height: Math.max(6, (dur / 60) * HOUR_PX),

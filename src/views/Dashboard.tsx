@@ -15,11 +15,13 @@ import { href, setParams } from "../lib/router";
 import { useTeam } from "../lib/team";
 import { clock, useNow } from "../lib/time";
 import { color, identity } from "../theme/agents";
+import { t, type TKey } from "../i18n";
 
 const ALERTS_KEY = "mc.alerts.collapsed";
 type TeamFilter = "all" | "hermes" | "openclaw";
-const TEAM_FILTERS: { key: TeamFilter; label: string }[] = [
-  { key: "all", label: "Semua" },
+// Product names stay literal; only "all" is a translatable word (translated at render).
+const TEAM_FILTERS: { key: TeamFilter; label: string | null; labelKey?: TKey }[] = [
+  { key: "all", label: null, labelKey: "views.dashboard.filterAll" },
   { key: "hermes", label: "Hermes" },
   { key: "openclaw", label: "OpenClaw" },
 ];
@@ -46,13 +48,13 @@ export default function Dashboard() {
       <Alerts failing={health?.failing ?? []} gatewayDown={!!team.agents.data && team.agents.data.agents.every((a) => a.status === "stopped")} now={now} />
 
       {/* Team status strip */}
-      <section className="section" aria-label="Team status">
-        <div className="eyebrow">Team status</div>
+      <section className="section" aria-label={t("views.dashboard.teamStatus")}>
+        <div className="eyebrow">{t("views.dashboard.teamStatus")}</div>
         {team.error && !team.members.length ? (
-          <ErrorPanel what="team status" error={team.error} onRetry={() => { void refetch(endpoints.agents); void refetch(endpoints.office); }} />
+          <ErrorPanel what={t("views.what.teamStatus")} error={team.error} onRetry={() => { void refetch(endpoints.agents); void refetch(endpoints.office); }} />
         ) : (
           <>
-            <div className="team-filter-bar" role="group" aria-label="Filter team">
+            <div className="team-filter-bar" role="group" aria-label={t("views.dashboard.filterTeam")}>
               {TEAM_FILTERS.map((f) => (
                 <button
                   key={f.key}
@@ -61,7 +63,7 @@ export default function Dashboard() {
                   aria-pressed={filter === f.key}
                   onClick={() => setFilter(f.key)}
                 >
-                  {f.label}
+                  {f.labelKey ? t(f.labelKey) : f.label}
                 </button>
               ))}
             </div>
@@ -71,16 +73,16 @@ export default function Dashboard() {
                 : team.members.map((m) => <MiniCard key={m.id} m={m} now={now} />))}
               {showOpenclaw && team.openclawMembers.length > 0 && (
                 <>
-                  {filter === "all" && <div className="team-divider"><span className="eyebrow">OpenClaw Team</span></div>}
+                  {filter === "all" && <div className="team-divider"><span className="eyebrow">{t("views.openclawTeam")}</span></div>}
                   {team.openclawMembers.map((m) => <MiniCard key={m.id} m={m} now={now} />)}
                 </>
               )}
               {filter === "openclaw" && team.openclawMembers.length === 0 && (
-                <div className="team-strip-empty">Tidak ada agent OpenClaw.</div>
+                <div className="team-strip-empty">{t("views.dashboard.noOpenclawAgents")}</div>
               )}
               {showHermes && (
                 <>
-                  <div className="team-divider"><span className="eyebrow">Tools</span></div>
+                  <div className="team-divider"><span className="eyebrow">{t("views.dashboard.tools")}</span></div>
                   <MiniToolCard tool={team.tool} />
                 </>
               )}
@@ -90,7 +92,7 @@ export default function Dashboard() {
       </section>
 
       {/* Stat tiles */}
-      <section className="tiles" aria-label="Key numbers">
+      <section className="tiles" aria-label={t("views.dashboard.keyNumbers")}>
         <SessionsTile team={team} summary24h={summary.data?.activity.sessions_24h} />
         <CronTile health={health} loading={team.jobs.loading} error={team.jobs.error?.message} />
         <GatewayTile team={team} />
@@ -100,15 +102,15 @@ export default function Dashboard() {
       <section className="dash-cols">
         <div className="card" style={{ display: "flex", flexDirection: "column" }}>
           <div className="card-head">
-            <span className="card-title">Recent activity</span>
-            <span className="xs muted">latest {FEED_ITEMS}</span>
-            <a href={href("activity")} className="sm" style={{ marginLeft: "auto" }}>View all →</a>
+            <span className="card-title">{t("views.dashboard.recentActivity")}</span>
+            <span className="xs muted">{t("views.dashboard.latestN", { n: FEED_ITEMS })}</span>
+            <a href={href("activity")} className="sm" style={{ marginLeft: "auto" }}>{t("views.dashboard.viewAll")}</a>
           </div>
           <div className="card-body" style={{ maxHeight: 560, overflowY: "auto" }}>
             {team.sessions.loading ? <Skeleton h={200} /> : team.sessions.error ? (
-              <ErrorPanel what="activity" error={team.sessions.error} onRetry={() => refetch(endpoints.sessions)} />
+              <ErrorPanel what={t("views.what.activity")} error={team.sessions.error} onRetry={() => refetch(endpoints.sessions)} />
             ) : events.length === 0 ? (
-              <EmptyState title="No activity recorded yet." />
+              <EmptyState title={t("views.noActivity")} />
             ) : (
               <div className="timeline">{events.slice(0, FEED_ITEMS).map((e) => <TimelineItem key={e.key} ev={e} now={now} />)}</div>
             )}
@@ -116,12 +118,12 @@ export default function Dashboard() {
         </div>
         <div className="card" style={{ overflow: "hidden", alignSelf: "start" }}>
           <div className="card-head">
-            <span className="card-title">Cron jobs</span>
+            <span className="card-title">{t("views.cronJobs")}</span>
             {jobs && <span className="count-pill">{jobs.length}</span>}
-            <a href={href("calendar")} className="sm" style={{ marginLeft: "auto" }}>Calendar →</a>
+            <a href={href("calendar")} className="sm" style={{ marginLeft: "auto" }}>{t("views.dashboard.calendarLink")}</a>
           </div>
           {team.jobs.loading ? <div className="card-body"><Skeleton h={96} /></div> : team.jobs.error ? (
-            <div className="card-body"><ErrorPanel what="cron jobs" error={team.jobs.error} onRetry={() => refetch(endpoints.cronJobs)} /></div>
+            <div className="card-body"><ErrorPanel what={t("views.what.cronJobs")} error={team.jobs.error} onRetry={() => refetch(endpoints.cronJobs)} /></div>
           ) : <CronRows jobs={jobs ?? []} runs={runs.data?.runs} now={now} />}
         </div>
       </section>
@@ -140,20 +142,20 @@ function Alerts({ failing, gatewayDown, now }: { failing: CronJob[]; gatewayDown
     return (
       <div className="alert-row" role="status">
         <TriangleExclamationPoint size={20} />
-        <div className="alert-main alert-summary semibold">{count} active alert{count > 1 ? "s" : ""}</div>
-        <button className="btn btn-secondary" onClick={toggle}><ChevronDown size={14} /> Expand</button>
+        <div className="alert-main alert-summary semibold">{t(count > 1 ? "views.dashboard.alertsOther" : "views.dashboard.alertsOne", { n: count })}</div>
+        <button className="btn btn-secondary" onClick={toggle}><ChevronDown size={14} /> {t("views.dashboard.expand")}</button>
       </div>
     );
   }
   const visible = showAll ? failing : failing.slice(0, gatewayDown ? 2 : 3);
   return (
-    <section className="alerts" aria-label="Active alerts" role="alert">
+    <section className="alerts" aria-label={t("views.dashboard.activeAlerts")} role="alert">
       {gatewayDown && (
         <div className="alert-row">
           <TriangleExclamationPoint size={20} />
           <div className="alert-main">
-            <div className="alert-title">Gateway unreachable</div>
-            <div className="alert-detail">Every profile's gateway.lock points at a process that is no longer alive.</div>
+            <div className="alert-title">{t("views.dashboard.gatewayUnreachable")}</div>
+            <div className="alert-detail">{t("views.dashboard.gatewayUnreachableDetail")}</div>
           </div>
         </div>
       )}
@@ -165,26 +167,26 @@ function Alerts({ failing, gatewayDown, now }: { failing: CronJob[]; gatewayDown
           <div key={key} className="alert-row">
             <TriangleExclamationPoint size={20} />
             <div className="alert-main">
-              <div className="alert-title truncate">Cron job failing: {j.name}</div>
+              <div className="alert-title truncate">{t("views.dashboard.cronFailing", { name: j.name })}</div>
               <div className="alert-detail">
                 <span className="dot" style={{ background: color(j.profile) }} />
                 <span>{id.displayName}</span>
-                {streak > 0 && <span>· {streak} consecutive failure{streak > 1 ? "s" : ""}</span>}
-                {j.last_run_at && <span>· last attempt {clock(j.last_run_at)} (<RelTime t={j.last_run_at} now={now} />)</span>}
-                {j.next_run_at && <span>· next {clock(j.next_run_at)}</span>}
+                {streak > 0 && <span>{t(streak > 1 ? "views.dashboard.streakOther" : "views.dashboard.streakOne", { n: streak })}</span>}
+                {j.last_run_at && <span>{t("views.dashboard.lastAttempt", { time: clock(j.last_run_at) })} (<RelTime t={j.last_run_at} now={now} />)</span>}
+                {j.next_run_at && <span>{t("views.dashboard.next", { time: clock(j.next_run_at) })}</span>}
               </div>
               {j.last_error && <div className="mono-12 secondary clamp-2" style={{ marginTop: 4 }} title={j.last_error}>{j.last_error}</div>}
             </div>
             <div className="alert-actions">
-              <a className="btn btn-secondary" href={href("calendar", { agents: j.profile })}>View in Calendar</a>
-              <button className="btn btn-secondary" onClick={() => setParams({ job: key })}>View run log</button>
+              <a className="btn btn-secondary" href={href("calendar", { agents: j.profile })}>{t("views.dashboard.viewInCalendar")}</a>
+              <button className="btn btn-secondary" onClick={() => setParams({ job: key })}>{t("views.dashboard.viewRunLog")}</button>
             </div>
           </div>
         );
       })}
       <div className="row" style={{ justifyContent: "flex-end" }}>
-        {failing.length > visible.length && <button className="btn btn-text" onClick={() => setShowAll(true)}>Show {failing.length - visible.length} more</button>}
-        <button className="btn btn-text" onClick={toggle}><ChevronUp size={14} /> Collapse</button>
+        {failing.length > visible.length && <button className="btn btn-text" onClick={() => setShowAll(true)}>{t("views.dashboard.showMore", { n: failing.length - visible.length })}</button>}
+        <button className="btn btn-text" onClick={toggle}><ChevronUp size={14} /> {t("views.dashboard.collapse")}</button>
       </div>
     </section>
   );
@@ -202,7 +204,7 @@ function Sparkline({ values }: { values: number[] }) {
       <circle cx={last[0]} cy={last[1]} r={2} fill="var(--accent-secondary)" />
       {values.map((v, i) => (
         <rect key={i} x={(i / values.length) * w} y={0} width={w / values.length} height={h} fill="transparent">
-          <title>{`${23 - i === 0 ? "This hour" : `${23 - i}h ago`}: ${v} session${v === 1 ? "" : "s"}`}</title>
+          <title>{t(v === 1 ? "views.dashboard.sparkSessionsOne" : "views.dashboard.sparkSessionsOther", { when: 23 - i === 0 ? t("views.dashboard.sparkThisHour") : t("views.dashboard.sparkHoursAgo", { n: 23 - i }), n: v })}</title>
         </rect>
       ))}
     </svg>
@@ -218,13 +220,13 @@ function SessionsTile({ team, summary24h }: { team: ReturnType<typeof useTeam>; 
   const hourly = hourlySessions(team.sessions.data);
   return (
     <a className="card tile" href={href("activity", { type: "session" })} style={{ paddingBottom: 40 }}>
-      <div className="tile-label-row">Sessions today <MessageSquare size={16} /></div>
+      <div className="tile-label-row">{t("views.sessionsToday")} <MessageSquare size={16} /></div>
       {team.sessions.loading ? <Skeleton w={64} h={28} /> : today == null ? (
         <div className="tile-num muted" title={team.sessions.error?.message}>—</div>
       ) : (
         <div className="tile-num"><Num v={`${today.n}${today.exact ? "" : "+"}`} /></div>
       )}
-      <div className="tile-ctx">{summary24h != null ? `${summary24h} in the last 24h` : team.sessions.error ? "Source unavailable" : " "}</div>
+      <div className="tile-ctx">{summary24h != null ? t("views.dashboard.last24h", { n: summary24h }) : team.sessions.error ? t("views.sourceUnavailable") : " "}</div>
       {hourly && <Sparkline values={hourly} />}
     </a>
   );
@@ -236,16 +238,16 @@ function CronTile({ health, loading, error }: { health: ReturnType<typeof cronHe
   const who = [...new Set(failing.map((j) => identity(j.profile).shortName))].join(", ");
   return (
     <a className={`card tile${alert ? " alert" : ""}`} href={href("calendar")}>
-      <div className="tile-label-row">Cron health <Timer size={16} /></div>
+      <div className="tile-label-row">{t("views.dashboard.cronHealth")} <Timer size={16} /></div>
       {loading ? <Skeleton w={64} h={28} /> : !health ? (
-        <><div className="tile-num muted">—</div><div className="tile-ctx" title={error}>Source unavailable</div></>
+        <><div className="tile-num muted">—</div><div className="tile-ctx" title={error}>{t("views.sourceUnavailable")}</div></>
       ) : (
         <>
-          <div className="tile-num"><Num v={health.healthy} /><span className="unit">/ {health.total} healthy</span></div>
+          <div className="tile-num"><Num v={health.healthy} /><span className="unit">{t("views.dashboard.healthyOf", { total: health.total })}</span></div>
           {alert ? (
-            <div className="tile-ctx alert"><TriangleExclamationPoint size={12} /> {failing.length} failing · {who}</div>
+            <div className="tile-ctx alert"><TriangleExclamationPoint size={12} /> {t("views.dashboard.failingWho", { n: failing.length, who })}</div>
           ) : (
-            <div className="tile-ctx">{health.total ? "All jobs' last run succeeded" : "No cron jobs configured"}</div>
+            <div className="tile-ctx">{health.total ? t("views.dashboard.allJobsOk") : t("views.dashboard.noCronJobs")}</div>
           )}
         </>
       )}
@@ -260,16 +262,16 @@ function GatewayTile({ team }: { team: ReturnType<typeof useTeam> }) {
   const pids = [...new Set(running.map((a) => a.gateway_pid).filter(Boolean))];
   return (
     <div className="card tile">
-      <div className="tile-label-row">Gateway <Globe size={16} /></div>
+      <div className="tile-label-row">{t("views.gateway")} <Globe size={16} /></div>
       {team.agents.loading ? <Skeleton w={96} h={28} /> : !status ? (
-        <><div className="tile-num muted">—</div><div className="tile-ctx" title={team.agents.error?.message}>Source unavailable</div></>
+        <><div className="tile-num muted">—</div><div className="tile-ctx" title={team.agents.error?.message}>{t("views.sourceUnavailable")}</div></>
       ) : (
         <>
           <div className="tile-word" style={{ color: status === "online" ? "var(--status-online)" : status === "offline" ? "var(--status-offline)" : "var(--status-unknown)" }}>
-            {status === "online" ? "Online" : status === "offline" ? "Offline" : "Unknown"}
+            {status === "online" ? t("views.status.online") : status === "offline" ? t("views.status.offline") : t("views.status.unknown")}
           </div>
-          <div className="tile-ctx">{running.length}/{list!.length} profiles verified{pids.length ? ` · pid ${pids.join(", ")}` : ""}</div>
-          <div className="tile-ctx muted" title="The API doesn't report gateway start time">Uptime: Not Available</div>
+          <div className="tile-ctx">{t("views.dashboard.profilesVerified", { running: running.length, total: list!.length })}{pids.length ? t("views.dashboard.pidSuffix", { pids: pids.join(", ") }) : ""}</div>
+          <div className="tile-ctx muted" title={t("views.dashboard.uptimeTitle")}>{t("views.dashboard.uptimeNa")}</div>
         </>
       )}
     </div>
@@ -282,13 +284,13 @@ function TasksTile({ summary }: { summary: ReturnType<typeof useApi<typeof endpo
   const blocked = k?.by_status?.blocked ?? 0;
   return (
     <a className="card tile" href={href("tasks")}>
-      <div className="tile-label-row">Open tasks <SquareKanban size={16} /></div>
+      <div className="tile-label-row">{t("views.dashboard.openTasks")} <SquareKanban size={16} /></div>
       {summary.loading ? <Skeleton w={64} h={28} /> : !k?.available || open == null ? (
-        <><div className="tile-num muted">—</div><div className="tile-ctx" title={k?.error ?? summary.error?.message}>Source unavailable</div></>
+        <><div className="tile-num muted">—</div><div className="tile-ctx" title={k?.error ?? summary.error?.message}>{t("views.sourceUnavailable")}</div></>
       ) : (
         <>
           <div className="tile-num"><Num v={open} /></div>
-          <div className="tile-ctx">{k.total === 0 ? "No tasks in kanban.db" : `${blocked} blocked`}</div>
+          <div className="tile-ctx">{k.total === 0 ? t("views.dashboard.noTasksDb") : t("views.dashboard.blocked", { n: blocked })}</div>
         </>
       )}
     </a>

@@ -3,6 +3,7 @@
 import { X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { t as tr } from "../../i18n";
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])';
 
@@ -60,14 +61,14 @@ export function Drawer({
   return createPortal(
     <>
       <div className={`scrim${closing ? " closing" : ""}`} onClick={close} aria-hidden="true" />
-      <div ref={panel} className={`drawer${closing ? " closing" : ""}`} role="dialog" aria-modal="true" aria-label={label ?? (typeof title === "string" ? title : "Details")}>
+      <div ref={panel} className={`drawer${closing ? " closing" : ""}`} role="dialog" aria-modal="true" aria-label={label ?? (typeof title === "string" ? title : tr("common.drawer.details"))}>
         <div className="drawer-head">
           {avatar}
           <div style={{ flex: 1, minWidth: 0 }}>
             <div className="drawer-title truncate">{title}</div>
             {subtitle && <div className="drawer-sub truncate">{subtitle}</div>}
           </div>
-          <button ref={closeBtn} className="icon-btn" aria-label="Close" onClick={close}><X size={18} /></button>
+          <button ref={closeBtn} className="icon-btn" aria-label={tr("common.drawer.close")} onClick={close}><X size={18} /></button>
         </div>
         {tabs && (
           <div className="drawer-tabs" role="tablist">
@@ -100,7 +101,7 @@ export function Modal({ open, onClose, title, children }: { open: boolean; onClo
       <div ref={panel} className="modal" role="dialog" aria-modal="true">
         <div className="drawer-head">
           <div className="drawer-title" style={{ flex: 1 }}>{title}</div>
-          <button ref={closeBtn} className="icon-btn" aria-label="Close" onClick={onClose}><X size={18} /></button>
+          <button ref={closeBtn} className="icon-btn" aria-label={tr("common.drawer.close")} onClick={onClose}><X size={18} /></button>
         </div>
         <div className="drawer-body">{children}</div>
       </div>

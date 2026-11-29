@@ -9,7 +9,7 @@ export function store(key: string, v: string) {
   try { localStorage.setItem(key, v); } catch { /* private mode / quota: ignore */ }
 }
 
-// Floor selector (Lantai 1/2/3, Atap, Semua, Pisah lantai), persisted.
+// Floor selector (floor 1/2/3, roof, all, split floors), persisted.
 export type FloorPref = 1 | 2 | 3 | 4 | "all" | "x";
 export const MODE_KEY = "mc.office.floorMode";
 export function readMode(): FloorPref {
@@ -21,7 +21,7 @@ export function readMode(): FloorPref {
   } catch { return "all"; }
 }
 
-// Town Hall visual settings (style + the reference's "Pengaturan visual" popup), persisted as one JSON blob.
+// Town Hall visual settings (style + the reference's visual-settings popup), persisted as one JSON blob.
 export interface VisualPrefs {
   style: 1 | 2 | 3;
   weather: "clear" | "rain" | "snow";

@@ -9,18 +9,21 @@ import { setParams, useRoute } from "../lib/router";
 import { usePageSubtitle } from "../lib/subtitle";
 import { dayKey, startOfDay, useNow } from "../lib/time";
 import { ROSTER, color, identity } from "../theme/agents";
+import { fmtDate, t, type TKey } from "../i18n";
 
 const PAGE = 50;
-const TYPES: { id: EventType; label: string }[] = [
-  { id: "session", label: "Session" }, { id: "cron", label: "Cron" }, { id: "task", label: "Task" }, { id: "system", label: "System" },
+// Keys only; translated at render.
+const TYPES: { id: EventType; labelKey: TKey }[] = [
+  { id: "session", labelKey: "views.activity.type.session" }, { id: "cron", labelKey: "views.activity.type.cron" },
+  { id: "task", labelKey: "views.activity.type.task" }, { id: "system", labelKey: "views.activity.type.system" },
 ];
 
 function dayLabel(d: Date, now: number) {
   const today = startOfDay(new Date(now)).getTime();
-  const t = startOfDay(d).getTime();
-  if (t === today) return "Today";
-  if (t === today - 86_400_000) return "Yesterday";
-  return d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
+  const day = startOfDay(d).getTime();
+  if (day === today) return t("views.today");
+  if (day === today - 86_400_000) return t("views.activity.yesterday");
+  return fmtDate(d, { weekday: "short", day: "numeric", month: "short" });
 }
 
 export default function Activity() {
@@ -57,7 +60,7 @@ export default function Activity() {
   const visibleBase = baseline ? all.filter((e) => baseline.has(e.key)) : all;
   const filtered = visibleBase.filter((e) => (!agentSel.length || agentSel.includes(e.profile)) && (!typeSel.length || typeSel.includes(e.type)));
   const shown = filtered.slice(0, pages * PAGE);
-  usePageSubtitle(sessions.data ? `· ${filtered.length} events` : null);
+  usePageSubtitle(sessions.data ? t("views.activity.subtitle", { n: filtered.length }) : null);
 
   const sentinel = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -90,40 +93,40 @@ export default function Activity() {
 
   return (
     <>
-      <div className="filterbar" role="toolbar" aria-label="Activity filters">
+      <div className="filterbar" role="toolbar" aria-label={t("views.activity.filters")}>
         <div className="chips" style={{ flexWrap: "nowrap" }}>
-          <button className="chip" aria-pressed={!agentSel.length} onClick={() => { setPages(1); setParams({ agents: null }, true); }}>All</button>
+          <button className="chip" aria-pressed={!agentSel.length} onClick={() => { setPages(1); setParams({ agents: null }, true); }}>{t("views.all")}</button>
           {ROSTER.map((a) => (
             <button key={a.id} className="chip" aria-pressed={agentSel.includes(a.id)} onClick={() => toggle("agents", agentSel, a.id)}>
               <span className={a.kind === "tool" ? "sq-dot" : "dot"} style={{ background: color(a.id) }} />{a.shortName}
             </button>
           ))}
           <span className="chip-divider" />
-          {TYPES.map((t) => (
-            <button key={t.id} className="chip" aria-pressed={typeSel.includes(t.id)} onClick={() => toggle("type", typeSel, t.id)}>{t.label}</button>
+          {TYPES.map((ty) => (
+            <button key={ty.id} className="chip" aria-pressed={typeSel.includes(ty.id)} onClick={() => toggle("type", typeSel, ty.id)}>{t(ty.labelKey)}</button>
           ))}
         </div>
         <div style={{ flex: 1 }} />
-        <span className="xs muted tabular" style={{ whiteSpace: "nowrap" }}>{filtered.length} events</span>
-        {anyFilter && <button className="btn btn-text" onClick={() => { setPages(1); setParams({ agents: null, type: null }, true); }}>Clear filters</button>}
+        <span className="xs muted tabular" style={{ whiteSpace: "nowrap" }}>{t("views.activity.events", { n: filtered.length })}</span>
+        {anyFilter && <button className="btn btn-text" onClick={() => { setPages(1); setParams({ agents: null, type: null }, true); }}>{t("views.activity.clearFilters")}</button>}
       </div>
 
       {pending.length > 0 && (
         <button className="btn btn-primary" onClick={mergePending}
           style={{ position: "fixed", top: "calc(var(--topbar-h) + 64px)", left: "50%", transform: "translateX(-50%)", zIndex: 15, borderRadius: 9999, color: "var(--text-inverse)", boxShadow: "var(--shadow-md)" }}>
-          ↑ {pending.length} new event{pending.length > 1 ? "s" : ""}
+          {t(pending.length > 1 ? "views.activity.newOther" : "views.activity.newOne", { n: pending.length })}
         </button>
       )}
 
       <div className="activity-wrap">
-        {error ? <ErrorPanel what="activity" error={error} onRetry={() => { void refetch(endpoints.sessions); void refetch(endpoints.cronRuns); }} />
+        {error ? <ErrorPanel what={t("views.what.activity")} error={error} onRetry={() => { void refetch(endpoints.sessions); void refetch(endpoints.cronRuns); }} />
           : loading ? <div className="stack" style={{ gap: 12 }}>{[0, 1, 2, 3, 4].map((i) => <Skeleton key={i} h={44} />)}</div>
           : all.length === 0 ? (
-            <EmptyState title="No activity recorded yet." body="Sessions, cron runs and task changes from all profiles will appear here." />
+            <EmptyState title={t("views.noActivity")} body={t("views.activity.emptyBody")} />
           ) : filtered.length === 0 ? (
             <EmptyState title={emptyTitle(agentSel, typeSel)}
-              body={typeSel.some((t) => t === "task" || t === "system") ? "The API has no kanban or system event feed yet; only sessions and cron runs are recorded." : undefined}>
-              <button className="btn btn-secondary" onClick={() => setParams({ agents: null, type: null }, true)}>Clear filters</button>
+              body={typeSel.some((ty) => ty === "task" || ty === "system") ? t("views.activity.noFeed") : undefined}>
+              <button className="btn btn-secondary" onClick={() => setParams({ agents: null, type: null }, true)}>{t("views.activity.clearFilters")}</button>
             </EmptyState>
           ) : (
             <>
@@ -136,11 +139,11 @@ export default function Activity() {
               {shown.length < filtered.length ? (
                 <div ref={sentinel} style={{ padding: "12px 0" }}>
                   <div className="stack" style={{ gap: 8 }}>{[0, 1, 2].map((i) => <Skeleton key={i} h={36} />)}</div>
-                  <button className="btn btn-text" onClick={() => setPages((p) => p + 1)}>Load more</button>
+                  <button className="btn btn-text" onClick={() => setPages((p) => p + 1)}>{t("views.activity.loadMore")}</button>
                 </div>
               ) : (
                 <p className="xs muted" style={{ padding: "16px 0 0 24px" }}>
-                  {truncated ? `Showing the latest ${sessions.data!.count} of ${sessions.data!.total} sessions (API limit).` : "Beginning of recorded activity"}
+                  {truncated ? t("views.activity.truncated", { n: sessions.data!.count, total: sessions.data!.total }) : t("views.activity.beginning")}
                 </p>
               )}
             </>
@@ -151,7 +154,7 @@ export default function Activity() {
 }
 
 function emptyTitle(agents: string[], types: EventType[]) {
-  const t = types.length === 1 ? `${types[0]} ` : "";
-  const who = agents.length === 1 ? ` for ${identity(agents[0]).shortName}` : agents.length > 1 ? " for the selected agents" : "";
-  return `No ${t}events${who} yet.`;
+  const type = types.length === 1 ? `${t(`views.activity.typeLower.${types[0]}` as TKey)} ` : "";
+  const who = agents.length === 1 ? t("views.activity.forAgent", { name: identity(agents[0]).shortName }) : agents.length > 1 ? t("views.activity.forSelected") : "";
+  return t("views.activity.emptyTitle", { type, who });
 }
