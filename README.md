@@ -272,5 +272,4 @@ Issues and pull requests are welcome. Please:
 
 ## License
 
-License: TBD. No license file has been added yet, so all rights are reserved by the author
-until one is chosen.
+Released under the [MIT License](LICENSE).
