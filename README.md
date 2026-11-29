@@ -12,6 +12,12 @@ skills. Each Hermes profile shows up as one agent automatically.
 ![Dashboard](docs/images/dashboard.png)
 *Dashboard: team status, tools, sessions, cron health, gateway status and open tasks at a glance.*
 
+**Light theme**
+
+<img src="docs/images/dashboard-light.png" alt="Dashboard, light theme" width="480">
+
+*Light theme is also available (toggle in the top bar).*
+
 > The screenshots in this README come from a demo Hermes home with generic profiles and
 > synthetic data. They contain no real agents, conversations or credentials.
 
