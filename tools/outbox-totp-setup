@@ -1,0 +1,167 @@
+#!/usr/bin/python3 -I
+"""outbox-totp-setup - create the TOTP secret that gates Outbox approve/reject in Agent Control Center.
+
+Run this YOURSELF, once, in an interactive terminal (never through an agent): it shows the secret as a QR
+code for an authenticator app (Google Authenticator, Authy, ...), asks for one code to prove the phone is
+set up, and only then writes the secret (base32, mode 0600) to the secret file. The secret is never
+written anywhere else and never logged.
+
+  outbox-totp-setup [--secret-file PATH] [--rotate]
+
+  --secret-file PATH  where to store the secret (default: $OUTBOX_TOTP_SECRET_FILE, else DEFAULT_SECRET_FILE
+                      below). Must match `outbox.totp_secret_file` in the dashboard config.
+  --rotate            replace an existing secret (the old one keeps working until the new one is verified;
+                      afterwards remove the old entry from your authenticator app).
+
+QR output: `qrencode -t ansiutf8` if installed, else the Python `qrcode` module, else the secret as text
+for manual entry ("Enter a setup key", time-based, 6 digits, 30 s, SHA1).
+"""
+import argparse
+import base64
+import hashlib
+import hmac
+import os
+import secrets
+import shutil
+import stat
+import struct
+import subprocess
+import sys
+import time
+import urllib.parse
+from pathlib import Path
+
+DEFAULT_SECRET_FILE = "~/.config/agent-outbox/totp.secret"
+ISSUER = "AgentControlCenter"
+ACCOUNT = "outbox"
+PERIOD, DIGITS = 30, 6
+
+
+def hotp(key: bytes, counter: int) -> str:
+    mac = hmac.new(key, struct.pack(">Q", counter), hashlib.sha1).digest()
+    off = mac[-1] & 0x0F
+    return str((struct.unpack(">I", mac[off:off + 4])[0] & 0x7FFFFFFF) % 10 ** DIGITS).zfill(DIGITS)
+
+
+def verify(key: bytes, code: str) -> bool:
+    step = int(time.time() // PERIOD)
+    ok = False
+    for s in (step - 1, step, step + 1):
+        ok |= hmac.compare_digest(hotp(key, s).encode(), code.encode())
+    return ok
+
+
+def show_qr(uri: str, secret_b32: str) -> None:
+    print("\nScan this QR code with your authenticator app:\n")
+    shown = False
+    qrencode = shutil.which("qrencode", path="/usr/local/bin:/usr/bin:/bin")
+    if qrencode:
+        # URI via stdin, not argv: argv is visible to other processes in /proc.
+        r = subprocess.run([qrencode, "-t", "ansiutf8", "-m", "2"], input=uri.encode(), check=False)
+        shown = r.returncode == 0
+    if not shown:
+        try:
+            import qrcode  # type: ignore[import-not-found]
+            qr = qrcode.QRCode(border=2)
+            qr.add_data(uri)
+            qr.make(fit=True)
+            qr.print_ascii(invert=True)
+            shown = True
+        except Exception:  # noqa: BLE001  (module missing or terminal can't render it)
+            shown = False
+    if not shown:
+        print("(No QR renderer found: install `qrencode` for a QR code.)")
+    grouped = " ".join(secret_b32[i:i + 4] for i in range(0, len(secret_b32), 4))
+    print("\nManual entry (\"Enter a setup key\"):")
+    print(f"  Account : {ISSUER}:{ACCOUNT}")
+    print(f"  Key     : {grouped}")
+    print("  Type    : time-based, 6 digits, every 30 seconds\n")
+
+
+def secure_dir(d: Path) -> None:
+    if d.is_symlink():
+        sys.exit(f"refusing: {d} is a symlink")
+    d.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if d.stat().st_uid != os.getuid():
+        sys.exit(f"refusing: {d} is not owned by you")
+    os.chmod(d, 0o700)
+
+
+def write_secret(path: Path, secret_b32: str, rotate: bool) -> None:
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        os.write(fd, (secret_b32 + "\n").encode())
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    try:
+        if rotate:
+            os.replace(tmp, path)
+        else:
+            os.link(tmp, path)  # fails if the file appeared meanwhile: never overwrite without --rotate
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description="Create the TOTP secret for Outbox approvals (run it yourself).")
+    ap.add_argument("--secret-file", default=os.environ.get("OUTBOX_TOTP_SECRET_FILE") or DEFAULT_SECRET_FILE)
+    ap.add_argument("--rotate", action="store_true", help="replace an existing secret")
+    a = ap.parse_args()
+
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        sys.exit("refusing: run this in an interactive terminal yourself (the secret must not be captured "
+                 "by a pipe, a log or an agent)")
+    path = Path(a.secret_file).expanduser()
+    if path.is_symlink():
+        sys.exit(f"refusing: {path} is a symlink")
+    if path.exists() and not a.rotate:
+        sys.exit(f"{path} already exists. Use --rotate to replace it (old codes stop working once the new "
+                 "secret is verified).")
+    if path.exists() and not stat.S_ISREG(path.lstat().st_mode):
+        sys.exit(f"refusing: {path} is not a regular file")
+    secure_dir(path.parent)
+
+    key = secrets.token_bytes(20)  # 160-bit, as recommended by RFC 4226
+    secret_b32 = base64.b32encode(key).decode().rstrip("=")
+    label = urllib.parse.quote(f"{ISSUER}:{ACCOUNT}")
+    uri = (f"otpauth://totp/{label}?secret={secret_b32}&issuer={urllib.parse.quote(ISSUER)}"
+           f"&algorithm=SHA1&digits={DIGITS}&period={PERIOD}")
+    show_qr(uri, secret_b32)
+
+    for attempt in range(3):
+        try:
+            code = input("Enter the 6-digit code shown in the app (empty = abort): ").strip().replace(" ", "")
+        except (EOFError, KeyboardInterrupt):
+            print()
+            code = ""
+        if not code:
+            print("Aborted. Nothing was saved. Remove the new entry from your authenticator app.")
+            return 1
+        if len(code) == DIGITS and code.isdigit() and verify(key, code):
+            break
+        print("That code does not match (check the phone's clock). Try again.")
+    else:
+        print("Verification failed 3 times. Nothing was saved. Remove the new entry from the app and re-run.")
+        return 1
+
+    write_secret(path, secret_b32, a.rotate)
+    del key, secret_b32, uri
+    print(f"\nVerified. Secret saved to {path} (mode 0600).")
+    if a.rotate:
+        print("Rotation done: delete the OLD entry from your authenticator app.")
+    print("The dashboard reads it on every approval; no restart is needed.")
+    try:
+        input("Press Enter to clear the screen (removes the QR/key from view)... ")
+    except (EOFError, KeyboardInterrupt):
+        pass
+    sys.stdout.write("\033[3J\033[H\033[2J")
+    sys.stdout.flush()
+    print("Done. If you use tmux/screen, also clear its scrollback (tmux: `clear-history`).")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

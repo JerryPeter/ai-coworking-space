@@ -8,7 +8,7 @@ import { t as tr } from "../i18n";
 import type {
   AgentsResponse, CronJobsResponse, CronRunsResponse, DashboardSummary, GraphifyFindingsResponse,
   GraphifyJobResponse, GraphifyStatsResponse, GraphifyTopNodesResponse, KanbanResponse,
-  MemoryResponse, OfficeStateResponse, OpenClawAgentsResponse, SessionsResponse, SkillsResponse, ToolsResponse,
+  MemoryResponse, OfficeStateResponse, OpenClawAgentsResponse, OutboxDraft, OutboxList, SessionsResponse, SkillsResponse, ToolsResponse,
   UsageLimits, UsageSummary,
 } from "./types";
 
@@ -148,6 +148,10 @@ export const endpoints = {
   graphifyUpdate: "/api/graphify/update",
   graphifyUpdateJob: (jobId: string): GraphifyJobPath => `/api/graphify/update/${jobId}`,
   graphifyGraphHtml: "/api/graphify/graph.html",
+  outbox: "/api/outbox",
+  outboxDraft: (id: string): OutboxDraftPath => `/api/outbox/${encodeURIComponent(id)}`,
+  outboxApprove: (id: string) => `/api/outbox/${encodeURIComponent(id)}/approve`,
+  outboxReject: (id: string) => `/api/outbox/${encodeURIComponent(id)}/reject`,
 } as const;
 
 export interface EndpointTypes {
@@ -165,14 +169,17 @@ export interface EndpointTypes {
   "/api/graphify/stats": GraphifyStatsResponse;
   "/api/graphify/top-nodes?limit=10": GraphifyTopNodesResponse;
   "/api/graphify/findings": GraphifyFindingsResponse;
+  "/api/outbox": OutboxList;
 }
 export type MemoryPath = `/api/memory/${string}`;
 export type SkillsPath = `/api/skills/${string}`;
 export type GraphifyJobPath = `/api/graphify/update/${string}`;
+export type OutboxDraftPath = `/api/outbox/${string}`;
 type PathData<P extends string> = P extends keyof EndpointTypes ? EndpointTypes[P]
   : P extends MemoryPath ? MemoryResponse
   : P extends SkillsPath ? SkillsResponse
   : P extends GraphifyJobPath ? GraphifyJobResponse
+  : P extends OutboxDraftPath ? OutboxDraft
   : unknown;
 
 // ---------- connection + freshness (global, for top bar / footer) ----------

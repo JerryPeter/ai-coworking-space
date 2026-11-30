@@ -7,7 +7,7 @@ import { t as tr } from "../../i18n";
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])';
 
-function useFocusTrap(open: boolean, ref: React.RefObject<HTMLElement | null>, initial: React.RefObject<HTMLElement | null>) {
+export function useFocusTrap(open: boolean, ref: React.RefObject<HTMLElement | null>, initial: React.RefObject<HTMLElement | null>) {
   useEffect(() => {
     if (!open) return;
     const prev = document.activeElement as HTMLElement | null;

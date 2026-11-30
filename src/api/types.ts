@@ -328,3 +328,58 @@ export interface GraphifyJobResponse {
   returncode: number | null;
   log_tail: string[];
 }
+
+// ---------- Outbox (API_CONTRACT §12e) ----------
+export type OutboxStatus = "ok" | "disabled" | "not_configured";
+export type OutboxReason = "cli_missing" | "queue_missing" | "totp_secret_missing" | "totp_secret_insecure"
+  | "totp_secret_invalid" | "totp_secret_unreadable";
+export interface OutboxDraftSummary {
+  id: string;
+  created_at: string | null;
+  from: string;
+  to: string[];
+  cc: string[];
+  bcc: string[];
+  subject: string;
+  attachment_count: number;
+  size_bytes: number | null;
+  error?: "unparseable";
+}
+export interface OutboxLock { locked: boolean; retry_after: number; failures: number; max_failures: number }
+export interface OutboxList {
+  status: OutboxStatus;
+  reasons: OutboxReason[];
+  can_act: boolean;
+  count: number;
+  drafts: OutboxDraftSummary[];
+  lock: OutboxLock;
+  generated_at: string;
+}
+export interface OutboxAttachment { filename: string | null; content_type: string; size: number | null }
+export interface OutboxDraft extends OutboxDraftSummary {
+  date: string | null;
+  reply_to: string[];
+  attachments: OutboxAttachment[];
+  body_kind: "text/plain" | "text/html" | "none";
+  body_text: string;
+  body_chars: number;
+  body_truncated: boolean;
+  integrity: "ok" | "mismatch" | "missing";
+}
+export type OutboxAction = "approve" | "reject";
+export interface OutboxActionResult {
+  id: string;
+  action: OutboxAction;
+  result: "sent" | "uncertain" | "failed" | "rejected";
+  exit_code: number | null;
+  timed_out: boolean;
+  output: string;
+}
+/** `detail` of a non-2xx approve/reject response. */
+export interface OutboxErrorDetail {
+  code: "totp_invalid" | "totp_replay" | "not_found" | "busy" | "locked" | "disabled" | "not_configured" | string;
+  remaining_attempts?: number;
+  locked?: boolean;
+  retry_after?: number;
+  reasons?: OutboxReason[];
+}

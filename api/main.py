@@ -5,8 +5,8 @@ from fastapi.staticfiles import StaticFiles
 
 from api import config  # noqa: F401  (fail fast if .env is misconfigured)
 from api.middleware import setup_middleware
-from api.routers import (activity, agents, cron, dashboard, graphify, kanban, memory, office, openclaw, public_office,
-                         skills, team, usage)
+from api.routers import (activity, agents, cron, dashboard, graphify, kanban, memory, office, openclaw, outbox,
+                         public_office, skills, team, usage)
 from api.security import require_token
 from api.sources.public_office import settings as public_settings
 
@@ -15,7 +15,8 @@ setup_middleware(app)
 
 # Every /api/* route hangs off this router, so auth is enforced in one place.
 api = APIRouter(prefix="/api", dependencies=[Depends(require_token)])
-for module in (dashboard, agents, kanban, cron, activity, memory, skills, office, openclaw, usage, graphify, team):
+# outbox: approve/reject additionally need a TOTP code (api/routers/outbox.py); never under /api/public.
+for module in (dashboard, agents, kanban, cron, activity, memory, skills, office, openclaw, usage, graphify, team, outbox):
     api.include_router(module.router)
 app.include_router(api)
 # The single exception: the opt-in public office feed (GET /api/public/office: allowlisted fields, no auth,

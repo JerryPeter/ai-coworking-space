@@ -16,6 +16,7 @@ import * as office from "./dict/office";
 import * as views from "./dict/views";
 import * as insights from "./dict/insights";
 import * as live from "./dict/live";
+import * as outbox from "./dict/outbox";
 
 export type Locale = "en" | "id";
 export const LOCALES: readonly Locale[] = ["en", "id"];
@@ -26,9 +27,9 @@ export const LOCALE_NAMES: Record<Locale, string> = { en: "English", id: "Bahasa
 
 export type Dict<T> = { [K in keyof T]: string };
 
-const EN = { ...common.en, ...office.en, ...views.en, ...insights.en, ...live.en };
+const EN = { ...common.en, ...office.en, ...views.en, ...insights.en, ...live.en, ...outbox.en };
 export type TKey = keyof typeof EN;
-const ID: Dict<typeof EN> = { ...common.id, ...office.id, ...views.id, ...insights.id, ...live.id };
+const ID: Dict<typeof EN> = { ...common.id, ...office.id, ...views.id, ...insights.id, ...live.id, ...outbox.id };
 const DICTS: Record<Locale, Dict<typeof EN>> = { en: EN, id: ID };
 
 const USER_KEY = "mc.locale";

@@ -1,6 +1,6 @@
 // App shell (spec 4.4 + 5.1): fixed sidebar, sticky top bar, scrolling content.
 import {
-  Activity, Box, Brain, CalendarDays, Languages, LayoutDashboard, LogOut, Moon, Network, PanelLeftClose, PanelLeftOpen,
+  Activity, Box, Brain, CalendarDays, Languages, LayoutDashboard, LogOut, Mail, Moon, Network, PanelLeftClose, PanelLeftOpen,
   RefreshCw, SquareKanban, Sun, TriangleExclamationPoint, Users, Workflow, Zap,
 } from "lucide-react";
 import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
@@ -23,6 +23,7 @@ export const NAV: NavDef[] = [
   { id: "workflow", labelKey: "common.nav.workflow", titleKey: "common.nav.workflowTitle", Icon: Workflow, key: "w" },
   { id: "graphify", labelKey: "common.nav.graphify", titleKey: "common.nav.graphifyTitle", Icon: Network, key: "G" },
   { id: "token-monitor", labelKey: "common.nav.tokenMonitor", titleKey: "common.nav.tokenMonitor", Icon: Zap, key: "k" },
+  { id: "outbox", labelKey: "common.nav.outbox", titleKey: "common.nav.outboxTitle", Icon: Mail, key: "x" },
   { id: "office", labelKey: "common.nav.office", titleKey: "common.nav.office", Icon: Box, key: "o" },
 ];
 
@@ -65,7 +66,7 @@ export function AppShell({ children, subtitle }: { children: ReactNode; subtitle
   const toggleRef = useRef(toggleSidebar);
   toggleRef.current = toggleSidebar;
 
-  // Keyboard: "[" toggles the sidebar; "g" then d/a/t/c/v/m/w/k/o/G navigates (spec 8).
+  // Keyboard: "[" toggles the sidebar; "g" then d/a/t/c/v/m/w/k/x/o/G navigates (spec 8).
   useEffect(() => {
     let gAt = 0;
     const onKey = (e: KeyboardEvent) => {
@@ -100,6 +101,9 @@ export function AppShell({ children, subtitle }: { children: ReactNode; subtitle
     if (!b) return null;
     return Object.entries(b).filter(([k]) => k !== "done" && k !== "archived").reduce((a, [, v]) => a + v, 0);
   })();
+  // Outbox: drafts waiting for approval (list is always 200; [] when the feature is disabled).
+  const outbox = useApi(endpoints.outbox, POLL_MS);
+  const pendingDrafts = outbox.data && (outbox.data.status === "ok" || outbox.data.status === "not_configured") ? outbox.data.count : 0;
 
   // Gateway: online when at least one profile's gateway.lock pid is verified alive.
   const gw = agents.data?.agents;
@@ -122,7 +126,7 @@ export function AppShell({ children, subtitle }: { children: ReactNode; subtitle
         <nav className="nav">
           {NAV.map((n) => (
             <NavItem key={n.id} def={n} active={view === n.id} collapsed={collapsed}
-              badge={n.id === "dashboard" && failing > 0 ? <span className="nav-badge-dot" title={t(failing > 1 ? "common.shell.failingCronOther" : "common.shell.failingCronOne", { n: failing })} /> : n.id === "tasks" && openTasks ? <span className="nav-count">{openTasks}</span> : null}
+              badge={n.id === "dashboard" && failing > 0 ? <span className="nav-badge-dot" title={t(failing > 1 ? "common.shell.failingCronOther" : "common.shell.failingCronOne", { n: failing })} /> : n.id === "tasks" && openTasks ? <span className="nav-count">{openTasks}</span> : n.id === "outbox" && pendingDrafts > 0 ? <span className="nav-count">{pendingDrafts}</span> : null}
               onNavigate={() => { if (narrow) setNarrowExpanded(false); }} />
           ))}
         </nav>

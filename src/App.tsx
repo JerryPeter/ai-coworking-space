@@ -15,6 +15,7 @@ import Calendar from "./views/Calendar";
 import Dashboard from "./views/Dashboard";
 import Graphify from "./views/Graphify";
 import Memory from "./views/Memory";
+import Outbox from "./views/Outbox";
 import TaskBoard from "./views/TaskBoard";
 import TokenMonitor from "./views/TokenMonitor";
 import WorkflowView from "./views/Workflow";
@@ -50,6 +51,7 @@ export default function App() {
       {view === "calendar" && <Calendar />}
       {view === "activity" && <Activity />}
       {view === "memory" && <Memory />}
+      {view === "outbox" && <Outbox />}
       {view === "office" && (
         <Suspense fallback={<div style={{ padding: 24 }}><Skeleton h={480} r={12} /></div>}>
           <Office />

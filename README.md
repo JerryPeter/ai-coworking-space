@@ -201,6 +201,62 @@ Embed it from the other site:
         style="width:100%;height:80vh;border:0" allow="fullscreen"></iframe>
 ```
 
+## Outbox: approve outgoing email with a TOTP code
+
+Optional page (**off by default**) for operators whose agents queue outgoing email in an approval CLI
+instead of sending it. The Outbox page lists the pending drafts (recipients, subject, attachments, body as
+plain text) and lets you **Approve** (send) or **Reject** each one from any browser, including a phone.
+
+Every request still needs the dashboard bearer token. Because local agents can usually read `.env`, the
+token alone is not enough: approve and reject also need a **6-digit TOTP code** from an authenticator app
+(Google Authenticator, Authy, ...). The TOTP secret is created by you, in your own terminal, and stored in a
+file that agents must not be able to read. The dashboard reads it only to verify a code.
+
+What the backend expects from the mail CLI (argv only, never a shell):
+
+| Command | Meaning |
+|---|---|
+| `<cli> approve <id> --confirm` | send one pending draft; exit 0 = sent, exit 3 = status uncertain (may have been sent), other = not sent |
+| `<cli> reject <id>` | move one pending draft out of the queue; exit 0 = rejected |
+| `<queue_dir>/pending/<id>.eml` (+ optional `<id>.sha256`) | pending drafts, read directly (read-only) for the list and preview |
+
+Draft ids must match `YYYYMMDD-HHMMSS-xxxxxx` (6 lowercase hex). Security behaviour: codes are checked
+per RFC 6238 (SHA1, 30 s, ±1 step, constant-time compare); a code works once (anti-replay); 5 wrong codes
+lock approvals for 15 min, doubling per further lockout (max 24 h); one action at a time; every attempt is
+written to `<state_dir>/audit.log` (time, action, id, result, IP; never the code or email content).
+See `API_CONTRACT.md` §12e.
+
+**1. Create the TOTP secret (you, once, in an interactive terminal; never through an agent):**
+
+```bash
+tools/outbox-totp-setup --secret-file ~/.config/<your-mail-tool>/totp.secret
+```
+
+It shows a QR code (`qrencode` if installed, else the Python `qrcode` module, else the key as text), asks
+for one code from the app, and only after that code matches writes the secret (mode 0600, directory 0700).
+It refuses to overwrite an existing secret unless you pass `--rotate`, and refuses to run without a TTY.
+Clear your terminal scrollback afterwards. Keep the secret file somewhere your agents are not allowed to read.
+
+**2. Configure** in `config/agents.local.json` (git-ignored), then restart the backend:
+
+```json
+"outbox": {
+  "enabled": true,
+  "cli": "/home/you/.local/bin/your-mail-cli",
+  "queue_dir": "/home/you/.local/share/your-mail-cli/outbox",
+  "totp_secret_file": "/home/you/.config/your-mail-tool/totp.secret"
+}
+```
+
+Optional `state_dir` (default `logs/outbox/`, git-ignored) holds the replay/lockout state and the audit log.
+Each key can be overridden by an environment variable: `MISSION_CONTROL_V2_OUTBOX` (1/0),
+`MISSION_CONTROL_V2_OUTBOX_CLI`, `MISSION_CONTROL_V2_OUTBOX_QUEUE`, `MISSION_CONTROL_V2_OUTBOX_TOTP_FILE`,
+`MISSION_CONTROL_V2_OUTBOX_STATE_DIR`. Until the CLI, queue and a valid secret (0600, not a symlink) all
+exist, the page shows **Not configured** with the reason and the buttons stay disabled.
+
+The outbox is never part of `/api/public/*` or `/live`. If you publish the dashboard through a reverse
+proxy, keep it behind HTTPS.
+
 ## Architecture
 
 ```

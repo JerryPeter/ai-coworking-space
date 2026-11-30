@@ -17,6 +17,8 @@ export const en = {
   "common.nav.graphify": "Graphify",
   "common.nav.graphifyTitle": "Graphify — Knowledge Graph",
   "common.nav.tokenMonitor": "Token Monitor",
+  "common.nav.outbox": "Outbox",
+  "common.nav.outboxTitle": "Outbox — Email Approvals",
   "common.nav.office": "3D Office",
 
   // ---- app shell ----
@@ -171,6 +173,8 @@ export const id: Dict<typeof en> = {
   "common.nav.graphify": "Graphify",
   "common.nav.graphifyTitle": "Graphify — Knowledge Graph",
   "common.nav.tokenMonitor": "Token Monitor",
+  "common.nav.outbox": "Outbox",
+  "common.nav.outboxTitle": "Outbox — Persetujuan Email",
   "common.nav.office": "3D Office",
 
   "common.shell.primaryNav": "Primary",

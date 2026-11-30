@@ -13,7 +13,8 @@ responses, with profile names and identities replaced by generic ones, unless ma
   `MISSION_CONTROL_V2_API_TOKEN` value in `.env`. The user pastes it into a token form once.
   Store it in `localStorage` (v1 used `mc_api_token`) and clear it on any 401. `/health` and the
   static frontend need no token.
-- **Read-only.** All endpoints are `GET`. Nothing writes to `~/.hermes`.
+- **Read-only.** Nearly all endpoints are `GET`. Exceptions: `POST /api/graphify/update` (§12c) and the
+  TOTP-gated `POST /api/outbox/{id}/approve|reject` (§12e). Nothing writes to `~/.hermes`.
 - **Honesty fields.** Most responses carry `available` / `error` / `source`. When
   `available === false` or a value is `null`, show a specific empty or error state with the
   `error` or `source` text. Never render `null` as `0`. The backend never fills in a guessed value.
@@ -621,6 +622,80 @@ Example (illustrative names):
 invalid entries are dropped with a warning in `/api/team`). Every other response, the dashboard
 included, carries `frame-ancestors 'self'` and `X-Frame-Options: SAMEORIGIN`. The `/live` page calls
 only `/api/public/office` (no token, nothing from `localStorage` is sent).
+
+## 12e. Outbox: `GET /api/outbox`, `GET /api/outbox/{id}`, `POST /api/outbox/{id}/approve|reject`
+
+Auth: **bearer token** (like every `/api/*` route) **plus**, for approve/reject, a 6-digit TOTP code
+(RFC 6238: SHA1, 30 s, ±1 step) from the operator's authenticator app. Lets the operator review outgoing
+email drafts that agents queued in an external approval CLI and approve (send) or reject them from a phone.
+Off by default (`outbox.enabled`, §README "Outbox"). Never exposed under `/api/public`, never used by `/live`.
+
+`{id}` must match `^[0-9]{8}-[0-9]{6}-[0-9a-f]{6}$` (else **422**). TOTP body: `{"totp": "123456"}`,
+`^[0-9]{6}$` (else **422**). A wrong TOTP code is **403**, never 401, so it never clears the dashboard token.
+
+```ts
+type OutboxStatus = "ok" | "disabled" | "not_configured";
+type OutboxReason = "cli_missing" | "queue_missing" | "totp_secret_missing" | "totp_secret_insecure"
+                  | "totp_secret_invalid" | "totp_secret_unreadable";
+interface OutboxDraftSummary {
+  id: string;
+  created_at: ISODate | null;        // from the id's timestamp (server local time, with offset)
+  from: string;                      // raw From header (cleaned, ≤500 chars)
+  to: string[]; cc: string[]; bcc: string[];   // "Name <addr>" or "addr"
+  subject: string;
+  attachment_count: number;
+  size_bytes: number | null;
+  error?: "unparseable";             // the file could not be parsed; other fields are empty
+}
+interface OutboxList {               // GET /api/outbox (always 200)
+  status: OutboxStatus;
+  reasons: OutboxReason[];           // why not_configured; [] otherwise
+  can_act: boolean;                  // status === "ok": approve/reject possible
+  count: number;
+  drafts: OutboxDraftSummary[];      // [] when disabled; oldest first
+  lock: { locked: boolean; retry_after: number; failures: number; max_failures: number };
+  generated_at: ISODate;
+}
+interface OutboxDraft extends OutboxDraftSummary {   // GET /api/outbox/{id}
+  date: string | null;
+  reply_to: string[];
+  attachments: { filename: string | null; content_type: string; size: number | null }[];
+  body_kind: "text/plain" | "text/html" | "none";    // text/html = tags stripped to text
+  body_text: string;                 // plain text, ≤ 20000 chars; render as text, never as HTML
+  body_chars: number;
+  body_truncated: boolean;
+  integrity: "ok" | "mismatch" | "missing";          // draft vs. the hash stored when it was queued
+}
+interface OutboxActionResult {       // 200 from approve / reject: the CLI ran
+  id: string;
+  action: "approve" | "reject";
+  result: "sent" | "uncertain" | "failed" | "rejected";
+  exit_code: number | null;          // null = timed out
+  timed_out: boolean;
+  output: string;                    // the CLI's own stdout+stderr, ≤ 4000 chars, shown as-is
+}
+```
+
+- **result:** approve → `sent` (exit 0), `uncertain` (exit 3 or timeout: the mail MAY have gone out; no
+  retry), `failed` (any other exit: not sent, draft normally stays pending). reject → `rejected` | `failed`.
+- **Errors (detail is an object with `code`):**
+
+| Status | `detail` | Meaning |
+|---|---|---|
+| 403 | `{code: "totp_invalid", remaining_attempts, locked?, retry_after?}` | wrong/expired code; counts toward lockout |
+| 403 | `{code: "totp_replay"}` | code (or an older one) already used; wait for the next code |
+| 404 | `{code: "not_found"}` | not pending (already sent/rejected) or unknown |
+| 409 | `{code: "busy"}` | another approve/reject is running |
+| 429 | `{code: "locked", retry_after}` + `Retry-After` | locked out after 5 wrong codes |
+| 503 | `{code: "disabled" \| "not_configured", reasons}` | feature off or not set up |
+
+- **Lockout:** 5 consecutive wrong codes lock approve/reject for 15 min; each further lockout doubles
+  (max 24 h) until a correct code is used. Global (not per IP), persisted across restarts.
+- **Anti-replay:** the time step of the last accepted code is stored; a code from that step or an older one
+  is refused, so a code works once (approving two drafts needs two successive codes).
+- **Audit:** `<state_dir>/audit.log`, one JSON line per action attempt: `ts`, `action`, `id`, `result`, `ip`.
+  Never the code, never recipients/subject/body.
+- GET detail is 503 `{code:"disabled"}` when the feature is off; list returns `status: "disabled"`.
 
 ## 13. Not in the API yet (gaps vs. the design spec)
 
