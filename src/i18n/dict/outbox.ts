@@ -93,7 +93,7 @@ export const en = {
   "outbox.err.disabled": "Outbox is turned off on the server.",
   "outbox.err.notConfigured": "Outbox is not fully set up on the server.",
   "outbox.err.validation": "The request was rejected as invalid. Check the code and try again.",
-  "outbox.err.network": "Could not reach the dashboard API. The action may not have run; refresh before retrying.",
+  "outbox.err.interrupted": "Connection lost while processing. Some emails may already have been sent. The list has been refreshed; check the Sent folder before trying again.",
   "outbox.err.generic": "Something went wrong: {msg}",
 
   // batch: one code for several selected drafts
@@ -139,6 +139,7 @@ export const en = {
   "outbox.batch.item.skipped": "Skipped, still pending",
   "outbox.batch.err.notFound": "{n} draft(s) were already handled and have been removed from the list. Your code was not used: enter it again to continue.",
   "outbox.batch.err.selection": "The selection was refused. Close this dialog, refresh and select again.",
+  "outbox.batch.err.unparseable": "{n} selected draft(s) cannot be read and cannot be approved (reject is still possible). Your code was not used.",
 };
 
 export const id: Dict<typeof en> = {
@@ -227,7 +228,7 @@ export const id: Dict<typeof en> = {
   "outbox.err.disabled": "Outbox dimatikan di server.",
   "outbox.err.notConfigured": "Outbox belum selesai disiapkan di server.",
   "outbox.err.validation": "Permintaan ditolak karena tidak valid. Cek kodenya lalu coba lagi.",
-  "outbox.err.network": "Tidak bisa menghubungi API dashboard. Aksi mungkin belum berjalan; refresh dulu sebelum mencoba lagi.",
+  "outbox.err.interrupted": "Koneksi terputus saat memproses. Sebagian email mungkin sudah terkirim. Daftar sudah diperbarui; cek folder Sent sebelum mencoba lagi.",
   "outbox.err.generic": "Terjadi kesalahan: {msg}",
 
   "outbox.batch.select": "Pilih",
@@ -272,4 +273,5 @@ export const id: Dict<typeof en> = {
   "outbox.batch.item.skipped": "Dilewati, masih menunggu",
   "outbox.batch.err.notFound": "{n} draf sudah ditangani dan dihapus dari daftar. Kode kamu belum terpakai: masukkan lagi untuk melanjutkan.",
   "outbox.batch.err.selection": "Pilihan ditolak. Tutup dialog ini, refresh, lalu pilih lagi.",
+  "outbox.batch.err.unparseable": "{n} draf terpilih tidak bisa dibaca sehingga tidak bisa disetujui (masih bisa ditolak). Kode kamu belum terpakai.",
 };

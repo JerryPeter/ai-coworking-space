@@ -416,6 +416,44 @@ def main() -> int:
     check("batch busy: 409", (st, body["detail"]["code"]), (409, "busy"))
     check("batch busy: code not burned", last_step(), -1)
 
+    # ---- unparseable draft: listed as such; batch APPROVE refuses it before TOTP (same rule as the UI);
+    #      batch REJECT still allowed (the UI offers reject for it)
+    reset_state()
+    real_parse = src._parse
+
+    def broken_parse(p):
+        if p.name == f"{D4}.eml":
+            raise ValueError("simulated unparseable draft")
+        return real_parse(p)
+
+    src._parse = broken_parse
+    try:
+        listed = {d["id"]: d.get("error") for d in call("GET", "/api/outbox", AUTH)[2]["drafts"]}
+        check("unparseable: listed with error", listed.get(D4), "unparseable")
+        st, _, body = batch("approve", [DRAFT, D4], code())
+        check("batch approve unparseable: 400", (st, body["detail"]["code"], body["detail"]["ids"]),
+              (400, "unparseable", [D4]))
+        check("batch approve unparseable: TOTP state untouched", (last_step(), src.lock_info()["failures"]), (-1, 0))
+        check("batch approve unparseable: CLI not called", cli_calls(), [])
+        st, _, body = batch("reject", [D4], code())
+        check("batch reject unparseable: allowed", (st, [r["result"] for r in body["results"]]), (200, ["rejected"]))
+        check("batch reject unparseable: CLI argv", cli_calls(), [["reject", D4]])
+    finally:
+        src._parse = real_parse
+
+    # ---- defense in depth: helpers use fullmatch (a trailing newline passes `^...$` with re.match)
+    s_ok = src.settings()
+    check("_pending_file: id + newline refused", src._pending_file(s_ok, DRAFT + "\n"), None)
+    check("_pending_file: valid id still found", src._pending_file(s_ok, DRAFT) is not None, True)
+    try:
+        src.run_action(s_ok, "approve", DRAFT + "\n")
+        nl = "ran"
+    except ValueError:
+        nl = "ValueError"
+    check("run_action: id + newline refused", nl, "ValueError")
+    check("single approve: id + newline 422", approve(code(), draft=DRAFT + "%0A")[0], 422)
+    check("id + newline: CLI not called", [c for c in cli_calls() if c[0] == "approve"], [])
+
     # ---- audit: one line per draft + batch lines, tied together by the batch ref
     entries = [json.loads(x) for x in (STATE / "audit.log").read_text().splitlines()]
     mine = [e for e in entries if e.get("batch") == batch_ref]

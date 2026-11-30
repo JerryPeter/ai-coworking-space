@@ -132,7 +132,7 @@ def batch(body: BatchBody, request: Request) -> dict:
         raise HTTPException(status_code=409, detail={"code": "busy"})
     try:
         try:
-            ids = src.check_batch_ids(s, body.ids)
+            ids = src.check_batch_ids(s, body.ids, body.action)
         except src.BatchError as e:
             src.audit(s, tag, None, f"{e.code} n={len(body.ids)}", ip, ref)
             raise HTTPException(status_code=400, detail={"code": e.code, "ids": e.ids,

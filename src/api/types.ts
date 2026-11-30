@@ -395,7 +395,7 @@ export const OUTBOX_BATCH_MAX = 20;
 /** `detail` of a non-2xx approve/reject/batch response. */
 export interface OutboxErrorDetail {
   code: "totp_invalid" | "totp_replay" | "not_found" | "busy" | "locked" | "disabled" | "not_configured"
-    | "ids_empty" | "ids_too_many" | "ids_invalid" | "ids_duplicate" | string;
+    | "ids_empty" | "ids_too_many" | "ids_invalid" | "ids_duplicate" | "unparseable" | string;
   remaining_attempts?: number;
   locked?: boolean;
   retry_after?: number;

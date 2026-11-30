@@ -326,7 +326,7 @@ def _created(draft_id: str) -> str | None:
 
 def _pending_file(s: dict, draft_id: str) -> Path | None:
     q = s["queue_dir"]
-    if q is None or not ID_RE.match(draft_id):
+    if q is None or not ID_RE.fullmatch(draft_id):
         return None
     p = q / "pending" / f"{draft_id}.eml"
     try:
@@ -374,6 +374,14 @@ def _attachments(msg) -> list[dict]:
     return out[:100]
 
 
+def _try_summary(draft_id: str, p: Path) -> dict | None:
+    """The list summary, or None when the draft cannot be parsed (listed as `unparseable`; batch approve refuses it)."""
+    try:
+        return _summary(draft_id, p, _parse(p))
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def list_drafts(s: dict) -> list[dict]:
     q = s["queue_dir"]
     if q is None or not (q / "pending").is_dir():
@@ -383,9 +391,10 @@ def list_drafts(s: dict) -> list[dict]:
         draft_id = p.name[:-4]
         if _pending_file(s, draft_id) is None:
             continue
-        try:
-            out.append(_summary(draft_id, p, _parse(p)))
-        except Exception:  # noqa: BLE001
+        summary = _try_summary(draft_id, p)
+        if summary is not None:
+            out.append(summary)
+        else:
             out.append({"id": draft_id, "created_at": _created(draft_id), "from": "", "to": [], "cc": [], "bcc": [],
                         "subject": "", "attachment_count": 0, "size_bytes": None, "error": "unparseable"})
     return out
@@ -461,7 +470,7 @@ def _run(argv: list[str], timeout: int) -> tuple[int | None, str]:
 
 def run_action(s: dict, action: str, draft_id: str) -> dict:
     """Run the CLI. Caller has already validated the id, confirmed it is pending and verified the TOTP code."""
-    if not ID_RE.match(draft_id):
+    if not ID_RE.fullmatch(draft_id):
         raise ValueError("invalid id")
     cli = str(s["cli"])
     if action == "approve":
@@ -490,9 +499,11 @@ class BatchError(Exception):
         self.ids = ids or []
 
 
-def check_batch_ids(s: dict, ids: list[str]) -> list[str]:
+def check_batch_ids(s: dict, ids: list[str], action: str | None = None) -> list[str]:
     """Validate a batch's ids WITHOUT touching TOTP state: 1..BATCH_MAX ids, each matching ID_RE exactly,
-    no duplicates, every one pending right now. Raises BatchError; never echoes malformed strings back.
+    no duplicates, every one pending right now and, for `approve`, every one parseable (same rule as the UI,
+    which lists such drafts as `unparseable` and only offers to reject them: nobody can have reviewed a mail
+    whose recipients and content could not be shown). Raises BatchError; never echoes malformed strings back.
 
     Ordering rationale: these checks only reveal what the bearer-token holder can already read from
     GET /api/outbox, so running them first is no oracle, and a typo in the selection does not burn the
@@ -509,6 +520,10 @@ def check_batch_ids(s: dict, ids: list[str]) -> list[str]:
     missing = [i for i in ids if _pending_file(s, i) is None]
     if missing:
         raise BatchError("not_found", missing)
+    if action == "approve":
+        broken = [i for i in ids if (p := _pending_file(s, i)) is None or _try_summary(i, p) is None]
+        if broken:
+            raise BatchError("unparseable", broken)
     return list(ids)
 
 

@@ -227,6 +227,13 @@ export default function Outbox() {
           onDone={() => refreshList()}
           onGone={(ids) => { setSelected((prev) => new Set([...prev].filter((id) => !ids.includes(id)))); refreshList(); }}
           onLock={(sec) => { setLocalLockUntil(Date.now() + Math.max(0, sec) * 1000); void refetch(endpoints.outbox); }}
+          onInterrupted={() => {
+            // Outcome unknown: close, drop the whole selection (re-select from the refreshed list) and warn.
+            setBatchModal(null);
+            setSelected(new Set());
+            setNotice({ tone: "warning", title: t("outbox.err.interrupted") });
+            refreshList();
+          }}
         />
       )}
 
@@ -237,6 +244,11 @@ export default function Outbox() {
           onResult={(r) => { setModal(null); setNotice(resultNotice(r)); refreshList(); }}
           onGone={() => { setModal(null); setNotice({ tone: "info", title: t("outbox.err.notFound") }); refreshList(); }}
           onLock={(sec) => { setLocalLockUntil(Date.now() + Math.max(0, sec) * 1000); void refetch(endpoints.outbox); }}
+          onInterrupted={() => {
+            setModal(null);
+            setNotice({ tone: "warning", title: t("outbox.err.interrupted") });
+            refreshList();
+          }}
         />
       )}
     </div>
@@ -404,9 +416,20 @@ function errorDetail(e: unknown): OutboxErrorDetail | null {
   return d && typeof d === "object" && !Array.isArray(d) ? (d as OutboxErrorDetail) : null;
 }
 
-function ConfirmModal({ draft, action, lockRemaining, onClose, onResult, onGone, onLock }: {
+// The connection broke while the server may still be (or have been) sending: fetch failed, the proxy answered
+// 502/504, or a 503 that is not one of the outbox's own (`disabled`/`not_configured`). The CLI may have run for
+// some or all drafts, so the caller closes the dialog, clears the selection and refreshes the list: the operator
+// must never retry from the old list (with a fresh code, drafts whose outcome is unknown could go out twice).
+function isConnectionLost(err: unknown, det: OutboxErrorDetail | null): boolean {
+  if (!(err instanceof ApiError) || err.status === 0) return true;
+  if (err.status === 502 || err.status === 504) return true;
+  return err.status === 503 && det?.code !== "disabled" && det?.code !== "not_configured";
+}
+
+function ConfirmModal({ draft, action, lockRemaining, onClose, onResult, onGone, onLock, onInterrupted }: {
   draft: OutboxDraftSummary; action: OutboxAction; lockRemaining: number;
   onClose: () => void; onResult: (r: OutboxActionResult) => void; onGone: () => void; onLock: (retryAfter: number) => void;
+  onInterrupted: () => void;
 }) {
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
@@ -451,8 +474,13 @@ function ConfirmModal({ draft, action, lockRemaining, onClose, onResult, onGone,
       if (!alive.current) return;
       const det = errorDetail(err);
       const status = err instanceof ApiError ? err.status : 0;
-      if (status === 0 || !(err instanceof ApiError)) setError(t("outbox.err.network"));
-      else if (status === 404) { onGone(); return; }
+      if (isConnectionLost(err, det)) {
+        void refetch(endpoints.outbox);
+        onInterrupted();
+        return;
+      }
+      if (!(err instanceof ApiError)) return; // unreachable (narrowing only)
+      if (status === 404) { onGone(); return; }
       else if (status === 429 || (det?.code === "totp_invalid" && det.locked)) {
         onLock(det?.retry_after ?? 0);
         setError(null);
@@ -582,10 +610,10 @@ function BatchBar({ drafts, chosen, canAct, onSelectAll, onAction }: {
 }
 
 // ---------- batch: one-code confirm modal + per-email results ----------
-function BatchModal({ drafts, action, lockRemaining, onClose, onDone, onGone, onLock }: {
+function BatchModal({ drafts, action, lockRemaining, onClose, onDone, onGone, onLock, onInterrupted }: {
   drafts: OutboxDraftSummary[]; action: OutboxAction; lockRemaining: number;
   onClose: (r: OutboxBatchResult | null) => void; onDone: () => void; onGone: (ids: string[]) => void;
-  onLock: (retryAfter: number) => void;
+  onLock: (retryAfter: number) => void; onInterrupted: () => void;
 }) {
   const [items, setItems] = useState(drafts);
   const [code, setCode] = useState("");
@@ -633,8 +661,13 @@ function BatchModal({ drafts, action, lockRemaining, onClose, onDone, onGone, on
       if (!alive.current) return;
       const det = errorDetail(err);
       const status = err instanceof ApiError ? err.status : 0;
-      if (status === 0 || !(err instanceof ApiError)) setError(t("outbox.err.network"));
-      else if (status === 400 && det?.code === "not_found") {
+      if (isConnectionLost(err, det)) {
+        void refetch(endpoints.outbox);
+        onInterrupted();
+        return;
+      }
+      if (!(err instanceof ApiError)) return; // unreachable (narrowing only)
+      if (status === 400 && det?.code === "not_found") {
         // Some drafts were handled elsewhere meanwhile. The code was NOT used (ids are checked first).
         const gone = det.ids ?? [];
         setItems((prev) => prev.filter((d) => !gone.includes(d.id)));
@@ -642,6 +675,8 @@ function BatchModal({ drafts, action, lockRemaining, onClose, onDone, onGone, on
         setError(t("outbox.batch.err.notFound", { n: gone.length }));
       } else if (status === 400 && det?.code === "ids_too_many") {
         setError(t("outbox.batch.tooMany", { max: det.max ?? OUTBOX_BATCH_MAX }));
+      } else if (status === 400 && det?.code === "unparseable") {
+        setError(t("outbox.batch.err.unparseable", { n: det.ids?.length ?? 0 }));
       } else if (status === 400) setError(t("outbox.batch.err.selection"));
       else if (status === 429 || (det?.code === "totp_invalid" && det.locked)) {
         onLock(det?.retry_after ?? 0);
