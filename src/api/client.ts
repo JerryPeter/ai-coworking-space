@@ -152,6 +152,7 @@ export const endpoints = {
   outboxDraft: (id: string): OutboxDraftPath => `/api/outbox/${encodeURIComponent(id)}`,
   outboxApprove: (id: string) => `/api/outbox/${encodeURIComponent(id)}/approve`,
   outboxReject: (id: string) => `/api/outbox/${encodeURIComponent(id)}/reject`,
+  outboxBatch: "/api/outbox/batch",
 } as const;
 
 export interface EndpointTypes {

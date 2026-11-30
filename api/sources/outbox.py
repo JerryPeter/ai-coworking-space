@@ -17,6 +17,10 @@ Settings (agents config key `outbox`, each overridable by an environment variabl
 
 The CLI contract (argv lists, no shell):  <cli> approve <id> --confirm  ->  exit 0 sent, exit 3 sent status
 uncertain, anything else = not sent (draft stays pending);  <cli> reject <id>  ->  exit 0 rejected.
+
+Batch: one TOTP code may approve (or reject) up to BATCH_MAX drafts that the operator selected and saw listed
+in the confirmation dialog; each code still works exactly once. There is deliberately no "OTP-free session"
+or grace window: during such a window any bearer-token holder (agents included) could act without a code.
 """
 from __future__ import annotations
 
@@ -35,6 +39,7 @@ import struct
 import subprocess
 import threading
 import time
+from collections import Counter
 from datetime import datetime, timezone
 from html.parser import HTMLParser
 from pathlib import Path
@@ -57,6 +62,9 @@ BODY_LIMIT = 20_000    # characters of body text returned by the detail endpoint
 OUTPUT_LIMIT = 4_000   # characters of CLI output returned to the client
 APPROVE_TIMEOUT = 330  # the CLI enforces its own 300 s send timeout; ours is only a backstop
 REJECT_TIMEOUT = 30
+BATCH_MAX = 20         # drafts per batch request
+BATCH_BUDGET = 45      # seconds; no new draft is started after this (a reverse proxy's default read timeout is
+                       # 60 s), the rest of the batch is reported as `skipped` and stays pending
 
 _ENV_TRUE = ("1", "true", "yes", "on")
 _ENV_FALSE = ("0", "false", "no", "off")
@@ -244,15 +252,19 @@ def verify_totp(s: dict, code: str, now: float | None = None) -> int:
 
 
 # ------------------------------------------------------------------ audit log
-def audit(s: dict, action: str, draft_id: str | None, result: str, ip: str) -> None:
-    """One JSON line per security-relevant event: time, id, action, result, client IP. Never the TOTP code
+def audit(s: dict, action: str, draft_id: str | None, result: str, ip: str, batch: str | None = None) -> None:
+    """One JSON line per security-relevant event: time, id, action, result, client IP (and, for batch
+    requests, a random batch reference that ties the per-draft lines to the batch line). Never the TOTP code
     and never email content."""
     try:
         d = s["state_dir"]
         d.mkdir(parents=True, exist_ok=True, mode=0o700)
-        line = json.dumps({"ts": datetime.now(timezone.utc).isoformat(timespec="seconds"), "action": action,
-                           "id": draft_id if draft_id and ID_RE.match(draft_id) else None,
-                           "result": result, "ip": str(ip)[:64]})
+        entry = {"ts": datetime.now(timezone.utc).isoformat(timespec="seconds"), "action": action,
+                 "id": draft_id if draft_id and ID_RE.fullmatch(draft_id) else None,
+                 "result": result, "ip": str(ip)[:64]}
+        if batch and re.fullmatch(r"[0-9a-f]{8,32}", batch):
+            entry["batch"] = batch
+        line = json.dumps(entry)
         fd = os.open(d / "audit.log", os.O_WRONLY | os.O_CREAT | os.O_APPEND | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "a", encoding="utf-8") as fh:
             fh.write(line + "\n")
@@ -466,3 +478,69 @@ def run_action(s: dict, action: str, draft_id: str) -> dict:
 
 def action_lock() -> threading.Lock:
     return _action_lock
+
+
+# ------------------------------------------------------------------ batch (one TOTP code, several drafts)
+class BatchError(Exception):
+    """The batch request is refused as a whole (HTTP 400) before the TOTP code is looked at."""
+
+    def __init__(self, code: str, ids: list[str] | None = None):
+        super().__init__(code)
+        self.code = code
+        self.ids = ids or []
+
+
+def check_batch_ids(s: dict, ids: list[str]) -> list[str]:
+    """Validate a batch's ids WITHOUT touching TOTP state: 1..BATCH_MAX ids, each matching ID_RE exactly,
+    no duplicates, every one pending right now. Raises BatchError; never echoes malformed strings back.
+
+    Ordering rationale: these checks only reveal what the bearer-token holder can already read from
+    GET /api/outbox, so running them first is no oracle, and a typo in the selection does not burn the
+    operator's code (a verified code is single-use) or count toward the lockout."""
+    if not ids:
+        raise BatchError("ids_empty")
+    if len(ids) > BATCH_MAX:
+        raise BatchError("ids_too_many")
+    if any(not isinstance(i, str) or not ID_RE.fullmatch(i) for i in ids):
+        raise BatchError("ids_invalid")
+    dup = sorted(i for i, n in Counter(ids).items() if n > 1)
+    if dup:
+        raise BatchError("ids_duplicate", dup)
+    missing = [i for i in ids if _pending_file(s, i) is None]
+    if missing:
+        raise BatchError("not_found", missing)
+    return list(ids)
+
+
+def run_batch(s: dict, action: str, ids: list[str], ip: str, ref: str) -> dict:
+    """Run the CLI for each id, in order. Caller holds action_lock(), has run check_batch_ids() and verified ONE
+    TOTP code. A `failed` draft does not stop the batch; an `uncertain` one does (the mail may or may not
+    have gone out, so nothing else is sent until a human has looked); after BATCH_BUDGET seconds no new draft
+    is started. Drafts not attempted are reported as `skipped` and remain pending."""
+    results: list[dict] = []
+    stop: str | None = None
+    t0 = time.monotonic()
+    tag = f"batch-{action}"
+    for draft_id in ids:
+        if stop is None and results and time.monotonic() - t0 >= BATCH_BUDGET:
+            stop = "time_budget"
+        if stop is not None:
+            res = {"id": draft_id, "action": action, "result": "skipped", "reason": stop, "exit_code": None,
+                   "timed_out": False, "output": ""}
+        elif _pending_file(s, draft_id) is None:   # vanished since validation (e.g. handled by the CLI directly)
+            res = {"id": draft_id, "action": action, "result": "not_found", "exit_code": None, "timed_out": False,
+                   "output": ""}
+        else:
+            res = run_action(s, action, draft_id)
+            if res["result"] == "uncertain":
+                stop = "uncertain"
+        note = (f" exit={res['exit_code']}" if res["exit_code"] is not None else " timeout" if res["timed_out"]
+                else f" ({res['reason']})" if res.get("reason") else "")
+        audit(s, tag, draft_id, res["result"] + note, ip, ref)
+        results.append(res)
+    counts: dict[str, int] = {}
+    for r in results:
+        counts[r["result"]] = counts.get(r["result"], 0) + 1
+    audit(s, tag, None, "done " + " ".join(f"{k}={v}" for k, v in sorted(counts.items())), ip, ref)
+    return {"action": action, "batch": ref, "count": len(results), "counts": counts, "stopped": stop,
+            "results": results}

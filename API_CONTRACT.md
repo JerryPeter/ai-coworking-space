@@ -14,7 +14,7 @@ responses, with profile names and identities replaced by generic ones, unless ma
   Store it in `localStorage` (v1 used `mc_api_token`) and clear it on any 401. `/health` and the
   static frontend need no token.
 - **Read-only.** Nearly all endpoints are `GET`. Exceptions: `POST /api/graphify/update` (§12c) and the
-  TOTP-gated `POST /api/outbox/{id}/approve|reject` (§12e). Nothing writes to `~/.hermes`.
+  TOTP-gated `POST /api/outbox/{id}/approve|reject` and `POST /api/outbox/batch` (§12e). Nothing writes to `~/.hermes`.
 - **Honesty fields.** Most responses carry `available` / `error` / `source`. When
   `available === false` or a value is `null`, show a specific empty or error state with the
   `error` or `source` text. Never render `null` as `0`. The backend never fills in a guessed value.
@@ -623,7 +623,7 @@ invalid entries are dropped with a warning in `/api/team`). Every other response
 included, carries `frame-ancestors 'self'` and `X-Frame-Options: SAMEORIGIN`. The `/live` page calls
 only `/api/public/office` (no token, nothing from `localStorage` is sent).
 
-## 12e. Outbox: `GET /api/outbox`, `GET /api/outbox/{id}`, `POST /api/outbox/{id}/approve|reject`
+## 12e. Outbox: `GET /api/outbox`, `GET /api/outbox/{id}`, `POST /api/outbox/{id}/approve|reject`, `POST /api/outbox/batch`
 
 Auth: **bearer token** (like every `/api/*` route) **plus**, for approve/reject, a 6-digit TOTP code
 (RFC 6238: SHA1, 30 s, ±1 step) from the operator's authenticator app. Lets the operator review outgoing
@@ -692,10 +692,50 @@ interface OutboxActionResult {       // 200 from approve / reject: the CLI ran
 - **Lockout:** 5 consecutive wrong codes lock approve/reject for 15 min; each further lockout doubles
   (max 24 h) until a correct code is used. Global (not per IP), persisted across restarts.
 - **Anti-replay:** the time step of the last accepted code is stored; a code from that step or an older one
-  is refused, so a code works once (approving two drafts needs two successive codes).
-- **Audit:** `<state_dir>/audit.log`, one JSON line per action attempt: `ts`, `action`, `id`, `result`, `ip`.
-  Never the code, never recipients/subject/body.
+  is refused, so a code works once (approving two drafts one by one needs two successive codes; use
+  `POST /api/outbox/batch` below to approve several drafts with one code).
+- **Audit:** `<state_dir>/audit.log`, one JSON line per action attempt: `ts`, `action`, `id`, `result`, `ip`
+  (plus `batch`, a random reference, on batch lines). Never the code, never recipients/subject/body.
 - GET detail is 503 `{code:"disabled"}` when the feature is off; list returns `status: "disabled"`.
+
+### `POST /api/outbox/batch`: one TOTP code for several selected drafts
+
+Body: `{"action": "approve" | "reject", "ids": ["<id>", ...], "totp": "123456"}`. Bearer token required.
+One code approves (or rejects) **1..20** drafts that the operator ticked and saw listed (subject + recipients)
+in the confirmation dialog. The code is still single-use and shares the replay/lockout state with the
+single-draft routes. There is deliberately **no OTP-free session / grace window**: during such a window any
+bearer-token holder (agents included) could approve without a code.
+
+Order of checks: status (503) → action lock (409 `busy`) → **id checks** (400) → **one** TOTP verification
+(403/429) → the CLI runs once per id, **sequentially**, in the given order.
+The id checks run **before** the code is looked at and do not touch TOTP state: they only reveal what
+`GET /api/outbox` already shows to a token holder (so no oracle), and a stale or mistyped selection does not
+burn the operator's code or count toward the lockout.
+
+```ts
+type OutboxBatchItemResult = "sent" | "uncertain" | "failed" | "rejected" | "not_found" | "skipped";
+interface OutboxBatchResult {        // 200: the code was accepted
+  action: "approve" | "reject";
+  batch: string;                     // random reference, also written to every audit line of this batch
+  count: number;
+  counts: Partial<Record<OutboxBatchItemResult, number>>;
+  stopped: null | "uncertain" | "time_budget";
+  results: (OutboxActionResult & { result: OutboxBatchItemResult; reason?: "uncertain" | "time_budget" })[];
+}
+```
+
+- **Per id:** same meanings as the single routes; `not_found` = the draft vanished between validation and its
+  turn; `skipped` = not attempted (still pending), with `reason`.
+- **Stop rules:** a `failed` draft does **not** stop the batch. An `uncertain` one **does**: the rest is
+  `skipped` (`stopped: "uncertain"`), so nothing more goes out until a human has checked. After 45 s
+  (`BATCH_BUDGET`) no new draft is started (`stopped: "time_budget"`), keeping the response within a reverse
+  proxy's default 60 s read timeout; a single send that hangs can still take up to the CLI timeout (330 s),
+  exactly as with the single approve route.
+- **400** (`detail.code`, plus `ids` and `max: 20`): `ids_empty`, `ids_too_many` (> 20), `ids_invalid` (an id
+  does not match the regex; never echoed back), `ids_duplicate` (`ids` = the duplicates), `not_found`
+  (`ids` = the ids that are not pending). 403/409/422/429/503 as in the table above.
+- **Audit:** `batch-approve|batch-reject` lines: `totp_ok n=…`, one line per id (`sent exit=0`, `skipped
+  (uncertain)`, …) and a final `done sent=…` line, all carrying the same `batch` reference.
 
 ## 13. Not in the API yet (gaps vs. the design spec)
 

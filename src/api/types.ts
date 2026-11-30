@@ -375,11 +375,32 @@ export interface OutboxActionResult {
   timed_out: boolean;
   output: string;
 }
-/** `detail` of a non-2xx approve/reject response. */
+/** Per-draft outcome inside a batch: the CLI results plus `not_found` (vanished mid-batch) and `skipped`. */
+export type OutboxBatchItemResult = OutboxActionResult["result"] | "not_found" | "skipped";
+export interface OutboxBatchItem extends Omit<OutboxActionResult, "result"> {
+  result: OutboxBatchItemResult;
+  /** Only for `skipped`: why the batch stopped before this draft. */
+  reason?: "uncertain" | "time_budget";
+}
+/** POST /api/outbox/batch: one TOTP code for 1..20 selected drafts. */
+export interface OutboxBatchResult {
+  action: OutboxAction;
+  batch: string;
+  count: number;
+  counts: Partial<Record<OutboxBatchItemResult, number>>;
+  stopped: null | "uncertain" | "time_budget";
+  results: OutboxBatchItem[];
+}
+export const OUTBOX_BATCH_MAX = 20;
+/** `detail` of a non-2xx approve/reject/batch response. */
 export interface OutboxErrorDetail {
-  code: "totp_invalid" | "totp_replay" | "not_found" | "busy" | "locked" | "disabled" | "not_configured" | string;
+  code: "totp_invalid" | "totp_replay" | "not_found" | "busy" | "locked" | "disabled" | "not_configured"
+    | "ids_empty" | "ids_too_many" | "ids_invalid" | "ids_duplicate" | string;
   remaining_attempts?: number;
   locked?: boolean;
   retry_after?: number;
   reasons?: OutboxReason[];
+  /** batch 400: the offending ids (duplicates / not pending). */
+  ids?: string[];
+  max?: number;
 }

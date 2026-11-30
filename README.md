@@ -226,6 +226,15 @@ lock approvals for 15 min, doubling per further lockout (max 24 h); one action a
 written to `<state_dir>/audit.log` (time, action, id, result, IP; never the code or email content).
 See `API_CONTRACT.md` §12e.
 
+**Approve several drafts with one code.** Tick the drafts (or **Select all**), then **Approve selected (n)**
+or **Reject selected (n)**. The dialog lists every selected subject and its recipients; one 6-digit code then
+sends (or rejects) exactly that list, one after another, and shows a result per email. Limits: at most 20
+drafts per batch; the code still works only once; a `failed` email does not stop the batch, but an
+*uncertain* one does (the rest stays pending, marked *skipped*), and no new email is started after 45 s so
+the request stays within a reverse proxy's default 60 s timeout. There is intentionally no "remember me" /
+OTP-free period, because anything holding the dashboard token (agents included) could use it. Single
+Approve/Reject per card still works as before. API: `POST /api/outbox/batch` (§12e).
+
 **1. Create the TOTP secret (you, once, in an interactive terminal; never through an agent):**
 
 ```bash

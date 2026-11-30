@@ -816,6 +816,41 @@ table.simple td { padding: 8px; border-bottom: 1px solid var(--border-subtle); }
 .ob-code[aria-invalid="true"] { border-color: var(--outcome-failed); }
 .ob-modal-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-2); }
 
+/* Batch: selection checkbox, bar, list in the modal */
+.ob-card.ob-selected { border-color: var(--accent-primary); box-shadow: 0 0 0 1px var(--accent-primary); }
+.ob-check { display: inline-flex; align-items: center; gap: var(--space-2); min-height: 44px; cursor: pointer; align-self: flex-start; margin: -10px 0 -8px; padding-right: var(--space-2); }
+.ob-check input { accent-color: var(--accent-primary); width: 20px; height: 20px; margin: 0; flex-shrink: 0; cursor: pointer; }
+.ob-check input:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 2px; }
+.ob-batchbar { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-4); padding: var(--space-2) var(--space-4); }
+.ob-check-all { margin: 0; flex-wrap: wrap; }
+.ob-batch-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.ob-batch-actions .btn { min-height: 44px; height: auto; padding: 0 var(--space-4); justify-content: center; font-size: var(--text-sm); }
+.ob-batch-actions .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.ob-batch-hint { flex-basis: 100%; display: flex; align-items: center; gap: 6px; color: var(--text-secondary); }
+.ob-batch-hint svg { flex-shrink: 0; color: var(--status-reviewing); }
+.ob-batch-modal { width: min(560px, calc(100vw - 24px)); }
+.ob-batch-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.ob-batch-preview { max-height: min(36vh, 300px); overflow-y: auto; counter-reset: obb; }
+.ob-batch-item { padding: var(--space-2) var(--space-3); border: 1px solid var(--border-subtle); border-left-width: 3px; border-radius: var(--radius-md); background: var(--bg-inset); min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ob-batch-preview .ob-batch-item { border-left-color: var(--accent-primary); display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: var(--space-2); }
+.ob-batch-preview .ob-batch-item::before { counter-increment: obb; content: counter(obb) "."; grid-row: 1 / span 2; font-size: var(--text-sm); line-height: var(--lh-sm); color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.ob-batch-item.ob-tone-success { border-left-color: var(--outcome-success); }
+.ob-batch-item.ob-tone-warning { border-left-color: var(--status-reviewing); }
+.ob-batch-item.ob-tone-error { border-left-color: var(--outcome-failed); }
+.ob-batch-item.ob-tone-info { border-left-color: var(--accent-primary); }
+.ob-batch-item-head { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.ob-batch-item-head > svg { flex-shrink: 0; }
+.ob-batch-item.ob-tone-success .ob-batch-item-head > svg { color: var(--outcome-success); }
+.ob-batch-item.ob-tone-warning .ob-batch-item-head > svg { color: var(--status-reviewing); }
+.ob-batch-item.ob-tone-error .ob-batch-item-head > svg { color: var(--outcome-failed); }
+.ob-batch-item.ob-tone-info .ob-batch-item-head > svg { color: var(--text-muted); }
+.ob-batch-subject { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: var(--text-sm); line-height: var(--lh-sm); }
+.ob-batch-to { overflow-wrap: anywhere; }
+.ob-res-chip { flex-shrink: 0; height: auto; min-height: 22px; white-space: nowrap; }
+.ob-res-success { color: var(--outcome-success); background: var(--outcome-success-subtle); border-color: var(--outcome-success); }
+.ob-res-error { color: var(--outcome-failed); background: var(--outcome-failed-subtle); border-color: var(--outcome-failed); }
+.ob-res-warning { color: var(--status-reviewing); border-color: var(--status-reviewing); }
+
 @media (max-width: 640px) {
   .ob-card { padding: var(--space-3); }
   .ob-subject { font-size: var(--text-lg); line-height: var(--lh-lg); }
@@ -825,4 +860,8 @@ table.simple td { padding: 8px; border-bottom: 1px solid var(--border-subtle); }
   .ob-kv { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .ob-kv dd { margin-bottom: var(--space-2); }
   .ob-body { max-height: 320px; }
+  .ob-batchbar { padding: var(--space-2) var(--space-3); }
+  .ob-batch-actions { width: 100%; }
+  .ob-batch-actions .btn { flex: 1 1 140px; }
+  .ob-batch-item-head { flex-wrap: wrap; }
 }

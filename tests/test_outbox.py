@@ -98,29 +98,37 @@ def call(method: str, path: str, headers: dict | None = None, body: dict | None 
 
 
 # ---------------------------------------------------------------- dummy fixtures
-def setup_queue():
+def setup_queue(draft_id: str = DRAFT, subject: str = SUBJECT, to: str = "Alice <alice@example.org>"):
     (QUEUE / "pending").mkdir(parents=True, exist_ok=True)
     eml = (
-        "From: Outbox Bot <bot@example.com>\r\nTo: Alice <alice@example.org>\r\nCc: bob@example.org\r\n"
-        f"Bcc: audit@example.org\r\nSubject: {SUBJECT}\r\nDate: Thu, 01 Jan 2026 12:00:00 +0000\r\n"
+        f"From: Outbox Bot <bot@example.com>\r\nTo: {to}\r\nCc: bob@example.org\r\n"
+        f"Bcc: audit@example.org\r\nSubject: {subject}\r\nDate: Thu, 01 Jan 2026 12:00:00 +0000\r\n"
         "MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=XX\r\n\r\n"
         "--XX\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nHello Alice,\r\nDUMMY-BODY line two.\r\n"
         "--XX\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename=report.pdf\r\n"
         "Content-Transfer-Encoding: base64\r\n\r\n" + base64.b64encode(b"%PDF-1.4 dummy").decode() + "\r\n--XX--\r\n"
     ).encode()
-    p = QUEUE / "pending" / f"{DRAFT}.eml"
+    p = QUEUE / "pending" / f"{draft_id}.eml"
     p.write_bytes(eml)
     import hashlib
-    (QUEUE / "pending" / f"{DRAFT}.sha256").write_text(f"{hashlib.sha256(eml).hexdigest()}  {DRAFT}.eml\n")
+    (QUEUE / "pending" / f"{draft_id}.sha256").write_text(f"{hashlib.sha256(eml).hexdigest()}  {draft_id}.eml\n")
 
 
-def set_cli_rc(rc: int):
-    RC_FILE.write_text(str(rc))
+def set_cli_rc(rc: int, draft_id: str | None = None):
+    """Exit code of the stub CLI: for every draft, or (draft_id given) only for that draft."""
+    (RC_FILE.with_name(f"{RC_FILE.name}.{draft_id}") if draft_id else RC_FILE).write_text(str(rc))
+
+
+def clear_cli_rc_overrides():
+    for f in TMP.glob(f"{RC_FILE.name}.*"):
+        f.unlink()
 
 
 def setup_cli():
+    # Exit code: per-draft override file "<RC_FILE>.<id>" if present, else RC_FILE. $2 is the draft id.
     CLI.write_text(f"#!/bin/sh\nprintf '%s\\n' \"$@\" >> '{ARGV_LOG}'\necho '---' >> '{ARGV_LOG}'\n"
-                   f"echo \"stub output rc=$(cat '{RC_FILE}')\"\nexit \"$(cat '{RC_FILE}')\"\n")
+                   f"rc=$(cat \"{RC_FILE}.$2\" 2>/dev/null || cat '{RC_FILE}')\n"
+                   f"echo \"stub output rc=$rc\"\nexit \"$rc\"\n")
     CLI.chmod(0o700)
     set_cli_rc(0)
 
@@ -151,6 +159,18 @@ def approve(c: str, draft: str = DRAFT, headers=AUTH):
     return call("POST", f"/api/outbox/{draft}/approve", headers, {"totp": c})
 
 
+def batch(action: str, ids, c: str, headers=AUTH):
+    return call("POST", "/api/outbox/batch", headers, {"action": action, "ids": ids, "totp": c})
+
+
+def last_step() -> int:
+    sf = STATE / "totp-state.json"
+    return json.loads(sf.read_text()).get("last_step", -1) if sf.exists() else -1
+
+
+D2, D3, D4 = "20260101-120100-def456", "20260101-120200-0a0b0c", "20260101-120300-ffffff"
+
+
 def main() -> int:
     setup_queue()
     setup_cli()
@@ -168,6 +188,8 @@ def main() -> int:
     check("no token: list 401", call("GET", "/api/outbox")[0], 401)
     check("no token: detail 401", call("GET", f"/api/outbox/{DRAFT}")[0], 401)
     check("no token: approve 401", approve(code(), headers={})[0], 401)
+    check("no token: batch 401", batch("approve", [DRAFT], code(), headers={})[0], 401)
+    check("wrong token: batch 401", batch("reject", [DRAFT], code(), headers={"Authorization": "Bearer nope"})[0], 401)
     check("wrong token: reject 401", call("POST", f"/api/outbox/{DRAFT}/reject",
                                           {"Authorization": "Bearer nope"}, {"totp": code()})[0], 401)
 
@@ -179,6 +201,8 @@ def main() -> int:
     check("disabled: no drafts leaked", body["drafts"], [])
     st, _, body = approve(code())
     check("disabled: approve 503", (st, body["detail"]["code"]), (503, "disabled"))
+    st, _, body = batch("approve", [DRAFT], code())
+    check("disabled: batch 503", (st, body["detail"]["code"]), (503, "disabled"))
     os.environ.pop("MISSION_CONTROL_V2_OUTBOX")
     cfg = AGENTS.read_text()
     AGENTS.write_text(json.dumps({"locale": "en"}))
@@ -273,6 +297,132 @@ def main() -> int:
     st, _, body = approve(code(), draft="20260101-120000-000000")
     check("unknown draft: 404", (st, body["detail"]["code"]), (404, "not_found"))
 
+    # ================================================================ batch: ONE code for several drafts
+    setup_queue(D2, "Second DUMMY-SUBJECT", "Carol <carol@example.org>")
+    setup_queue(D3, "Third DUMMY-SUBJECT", "dave@example.org")
+    setup_queue(D4, "Fourth DUMMY-SUBJECT", "erin@example.org")
+    check("batch: 4 drafts pending", call("GET", "/api/outbox", AUTH)[2]["count"], 4)
+
+    # ---- selection errors -> 400 BEFORE the code is looked at: code not burned, no lockout count, no CLI
+    reset_state()
+    bgood = code()
+    too_many = [f"20260101-1201{i:02d}-aaaaaa" for i in range(src.BATCH_MAX + 1)]
+    for label, ids, want in (
+        ("empty", [], "ids_empty"),
+        (">20", too_many, "ids_too_many"),
+        ("invalid id", [DRAFT, "../../etc/passwd"], "ids_invalid"),
+        ("id with trailing newline", [DRAFT + "\n"], "ids_invalid"),
+        ("uppercase id", ["20260101-120000-ABC123"], "ids_invalid"),
+        ("duplicate", [DRAFT, D2, DRAFT], "ids_duplicate"),
+        ("unknown id", [DRAFT, "20260101-120000-000000"], "not_found"),
+    ):
+        st, _, body = batch("approve", ids, bgood)
+        check(f"batch 400 {label}", (st, body["detail"]["code"]), (400, want))
+    st, _, body = batch("approve", [DRAFT, D2, DRAFT], bgood)
+    check("batch 400 duplicate lists the id", body["detail"]["ids"], [DRAFT])
+    st, _, body = batch("approve", [DRAFT, "20260101-120000-000000"], bgood)
+    check("batch 400 not_found lists the id", body["detail"]["ids"], ["20260101-120000-000000"])
+    st, _, body = batch("approve", [DRAFT, "../../etc/passwd"], bgood)
+    check("batch 400 invalid id is not echoed", "passwd" in json.dumps(body), False)
+    check("batch 400: TOTP state untouched", (last_step(), src.lock_info()["failures"]), (-1, 0))
+    check("batch 400: CLI not called", cli_calls(), [])
+    check("batch: unknown action 422", batch("send", [DRAFT], bgood)[0], 422)
+    for bad in ("12345", "abcdef", ""):
+        check(f"batch: invalid code {bad!r} 422", batch("approve", [DRAFT], bad)[0], 422)
+    check("batch: ids not a list 422", batch("approve", DRAFT, bgood)[0], 422)
+    check("batch 422: TOTP state untouched", last_step(), -1)
+
+    # ---- one valid code sends every selected draft (the code above was NOT burned by the 400s)
+    st, _, body = batch("approve", [DRAFT, D2, D3], bgood)
+    check("batch approve: 200", st, 200)
+    check("batch approve: all sent", [(r["id"], r["result"]) for r in body["results"]],
+          [(DRAFT, "sent"), (D2, "sent"), (D3, "sent")])
+    check("batch approve: counts/stopped", (body["count"], body["counts"], body["stopped"]), (3, {"sent": 3}, None))
+    check("batch approve: CLI argv in order", cli_calls(),
+          [["approve", DRAFT, "--confirm"], ["approve", D2, "--confirm"], ["approve", D3, "--confirm"]])
+    check("batch approve: unselected draft untouched", D4 in json.dumps(cli_calls()), False)
+    check("batch approve: batch ref", isinstance(body["batch"], str) and len(body["batch"]) == 12, True)
+    batch_ref = body["batch"]
+
+    # ---- the same code is a replay everywhere (batch and single); nothing more is sent
+    ARGV_LOG.unlink(missing_ok=True)
+    st, _, body = batch("approve", [D4], bgood)
+    check("batch replay: 403 totp_replay", (st, body["detail"]["code"]), (403, "totp_replay"))
+    st, _, body = approve(bgood, draft=D4)
+    check("batch code replayed on single approve: 403", (st, body["detail"]["code"]), (403, "totp_replay"))
+    check("batch replay: CLI not called", cli_calls(), [])
+
+    # ---- wrong code: nothing sent, lockout counter goes up (same counter as single approve)
+    reset_state()
+    bwrong = f"{(int(code()) + 1) % 1_000_000:06d}"
+    st, _, body = batch("approve", [DRAFT, D2], bwrong)
+    check("batch wrong code: 403 totp_invalid", (st, body["detail"]["code"]), (403, "totp_invalid"))
+    check("batch wrong code: remaining attempts", body["detail"]["remaining_attempts"], 4)
+    check("batch wrong code: lockout count", src.lock_info()["failures"], 1)
+    approve(bwrong)
+    check("batch + single share the lockout counter", src.lock_info()["failures"], 2)
+    check("batch wrong code: CLI not called", cli_calls(), [])
+
+    # ---- a failed draft does not stop the batch
+    reset_state()
+    set_cli_rc(1, D2)
+    st, _, body = batch("approve", [DRAFT, D2, D3], code())
+    check("batch failed: continues", [r["result"] for r in body["results"]], ["sent", "failed", "sent"])
+    check("batch failed: not stopped", (body["stopped"], body["counts"]), (None, {"sent": 2, "failed": 1}))
+    clear_cli_rc_overrides()
+
+    # ---- an uncertain draft stops the rest of the batch (reported as skipped, still pending)
+    reset_state()
+    set_cli_rc(3, D2)
+    st, _, body = batch("approve", [DRAFT, D2, D3, D4], code())
+    check("batch uncertain: 200", st, 200)
+    check("batch uncertain: rest skipped", [r["result"] for r in body["results"]],
+          ["sent", "uncertain", "skipped", "skipped"])
+    check("batch uncertain: stopped", (body["stopped"], body["results"][2].get("reason")), ("uncertain", "uncertain"))
+    check("batch uncertain: CLI called only twice", [c[1] for c in cli_calls()], [DRAFT, D2])
+    check("batch uncertain: skipped drafts still pending",
+          {d["id"] for d in call("GET", "/api/outbox", AUTH)[2]["drafts"]} >= {D3, D4}, True)
+    clear_cli_rc_overrides()
+
+    # ---- time budget: after BATCH_BUDGET seconds no new draft is started
+    reset_state()
+    saved_budget = src.BATCH_BUDGET
+    src.BATCH_BUDGET = 0
+    try:
+        st, _, body = batch("approve", [DRAFT, D2, D3], code())
+    finally:
+        src.BATCH_BUDGET = saved_budget
+    check("batch time budget: first runs, rest skipped", [r["result"] for r in body["results"]],
+          ["sent", "skipped", "skipped"])
+    check("batch time budget: stopped", body["stopped"], "time_budget")
+    check("batch time budget: CLI called once", len(cli_calls()), 1)
+
+    # ---- reject batch
+    reset_state()
+    st, _, body = batch("reject", [D3, D4], code())
+    check("batch reject: 200 rejected", (st, [r["result"] for r in body["results"]]), (200, ["rejected", "rejected"]))
+    check("batch reject: CLI argv", cli_calls(), [["reject", D3], ["reject", D4]])
+    reset_state()
+    st, _, body = batch("reject", [D3], bwrong)
+    check("batch reject needs TOTP: wrong -> 403", (st, cli_calls()), (403, []))
+
+    # ---- busy: another approve/reject holds the lock; the code is not consumed
+    reset_state()
+    src.action_lock().acquire()
+    try:
+        st, _, body = batch("approve", [DRAFT], code())
+    finally:
+        src.action_lock().release()
+    check("batch busy: 409", (st, body["detail"]["code"]), (409, "busy"))
+    check("batch busy: code not burned", last_step(), -1)
+
+    # ---- audit: one line per draft + batch lines, tied together by the batch ref
+    entries = [json.loads(x) for x in (STATE / "audit.log").read_text().splitlines()]
+    mine = [e for e in entries if e.get("batch") == batch_ref]
+    check("batch audit: per-draft lines", sorted(e["id"] for e in mine if e["id"]), sorted([DRAFT, D2, D3]))
+    check("batch audit: batch lines", [e["result"] for e in mine if e["id"] is None], ["totp_ok n=3", "done sent=3"])
+    check("batch audit: action tag", {e["action"] for e in mine}, {"batch-approve"})
+
     # ---- lockout after 5 wrong codes; even a correct code is refused while locked
     reset_state()
     for i in range(4):
@@ -284,6 +434,9 @@ def main() -> int:
     check("locked: correct code -> 429", (st, body["detail"]["code"]), (429, "locked"))
     check("locked: Retry-After header", int(h.get("retry-after", "0")) > 0, True)
     check("locked: CLI not called", cli_calls(), [])
+    st, h, body = batch("approve", [DRAFT, D2], code())
+    check("locked: batch with correct code -> 429", (st, body["detail"]["code"]), (429, "locked"))
+    check("locked: batch CLI not called", cli_calls(), [])
     lock = call("GET", "/api/outbox", AUTH)[2]["lock"]
     check("list shows lock", lock["locked"], True)
     # Lock expiry: rewind the persisted lock, then 5 more wrong codes double the lockout (escalation).
@@ -301,8 +454,9 @@ def main() -> int:
     check("audit: has sent event", any(e["result"] == "sent exit=0" and e["id"] == DRAFT for e in entries), True)
     check("audit: has lockout event", any("locked" in e["result"] for e in entries), True)
     check("audit: ip recorded", entries[-1]["ip"], "198.51.100.9")
-    check("audit: no TOTP code", good in log or wrong in log, False)
-    check("audit: no subject/body/recipient", any(x in log for x in ("DUMMY-SUBJECT", "DUMMY-BODY", "alice@")), False)
+    check("audit: no TOTP code", any(c in log for c in (good, wrong, bgood, bwrong)), False)
+    check("audit: no subject/body/recipient", any(x in log for x in ("DUMMY-SUBJECT", "DUMMY-BODY", "alice@",
+                                                                      "carol@", "dave@")), False)
     check("audit log is 0600", oct((STATE / "audit.log").stat().st_mode & 0o777), "0o600")
 
     # ---- public surface never touches the outbox
