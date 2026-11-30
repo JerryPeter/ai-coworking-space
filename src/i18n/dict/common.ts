@@ -51,7 +51,7 @@ export const en = {
 
   // ---- token form ----
   "common.token.enter": "Enter the API token.",
-  "common.token.rejected": "Token rejected by the API (401). Check MISSION_CONTROL_V2_API_TOKEN in .env.",
+  "common.token.rejected": "Token rejected by the API (401). Check CONTROL_CENTER_API_TOKEN in .env.",
   "common.token.unexpected": "Unexpected response: {message}",
   "common.token.required": "API token required",
   "common.token.expired": "The stored token was rejected (401) and has been cleared. Enter the current token to continue.",
@@ -205,7 +205,7 @@ export const id: Dict<typeof en> = {
   "common.shell.language": "Bahasa: {current}. Ganti ke {next}",
 
   "common.token.enter": "Enter the API token.",
-  "common.token.rejected": "Token rejected by the API (401). Check MISSION_CONTROL_V2_API_TOKEN in .env.",
+  "common.token.rejected": "Token rejected by the API (401). Check CONTROL_CENTER_API_TOKEN in .env.",
   "common.token.unexpected": "Unexpected response: {message}",
   "common.token.required": "API token required",
   "common.token.expired": "The stored token was rejected (401) and has been cleared. Enter the current token to continue.",

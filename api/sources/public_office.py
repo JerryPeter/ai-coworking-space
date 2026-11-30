@@ -42,7 +42,7 @@ _cache: dict = {"at": 0.0, "data": None}
 def public_id(kind: str, name: str) -> str:
     """Stable opaque id: HMAC-SHA256 keyed by the server's API token (never exposed), so ids can't be
     reversed or guessed from a list of likely profile names."""
-    mac = hmac.new(config.MISSION_CONTROL_V2_API_TOKEN.encode(), f"{kind}:{name}".encode(), hashlib.sha256)
+    mac = hmac.new(config.CONTROL_CENTER_API_TOKEN.encode(), f"{kind}:{name}".encode(), hashlib.sha256)
     return "a-" + mac.hexdigest()[:12]
 
 

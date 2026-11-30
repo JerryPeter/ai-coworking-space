@@ -48,7 +48,7 @@ export function TokenForm({ expired = false }: { expired?: boolean }) {
           </p>
         </div>
         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-          <label htmlFor="mc-token">MISSION_CONTROL_V2_API_TOKEN</label>
+          <label htmlFor="mc-token">CONTROL_CENTER_API_TOKEN</label>
           <input
             id="mc-token"
             className="token-input"

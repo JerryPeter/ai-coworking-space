@@ -36,7 +36,7 @@ def main() -> None:
     n = int(sys.argv[sys.argv.index("--trim") + 1]) if "--trim" in sys.argv else None
     e = env()
     url = f"http://{e.get('BIND_HOST', '127.0.0.1')}:{e.get('BIND_PORT', '8742')}{path}"
-    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {e['MISSION_CONTROL_V2_API_TOKEN']}"})
+    req = urllib.request.Request(url, headers={"Authorization": f"Bearer {e['CONTROL_CENTER_API_TOKEN']}"})
     with urllib.request.urlopen(req, timeout=10) as r:
         data = json.load(r)
     print(json.dumps(trim(data, n) if n else data, indent=2, ensure_ascii=False))

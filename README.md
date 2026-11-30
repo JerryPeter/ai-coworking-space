@@ -303,7 +303,7 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 npm ci --no-audit --no-fund
 
 cp .env.example .env && chmod 600 .env
-# Generate a token and put it in .env as MISSION_CONTROL_V2_API_TOKEN:
+# Generate a token and put it in .env as CONTROL_CENTER_API_TOKEN:
 .venv/bin/python -c "import secrets; print(secrets.token_urlsafe(32))"
 ```
 
@@ -322,7 +322,7 @@ Open the URL in your browser and paste the token when asked.
 ```bash
 curl -s http://127.0.0.1:8742/health
 set -a; . ./.env; set +a
-curl -s -H "Authorization: Bearer $MISSION_CONTROL_V2_API_TOKEN" http://127.0.0.1:8742/api/office/state
+curl -s -H "Authorization: Bearer $CONTROL_CENTER_API_TOKEN" http://127.0.0.1:8742/api/office/state
 ```
 
 Helpers in `tools/`:
@@ -339,7 +339,7 @@ All settings live in `.env` (see `.env.example`):
 
 | Variable | Purpose |
 |----------|---------|
-| `MISSION_CONTROL_V2_API_TOKEN` | Required. Bearer token for `/api/*`. The server refuses to start without it or with the placeholder value. |
+| `CONTROL_CENTER_API_TOKEN` | Required. Bearer token for `/api/*`. The server refuses to start without it or with the placeholder value. |
 | `BIND_HOST` | Must be `127.0.0.1`. |
 | `BIND_PORT` | Port for the API and the built frontend (default 8742). |
 | `MISSION_CONTROL_V2_HERMES_ROOT` | Optional. Hermes data root (default `~/.hermes`). `$HERMES_HOME` is intentionally ignored. |

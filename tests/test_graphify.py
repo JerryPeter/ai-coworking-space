@@ -225,7 +225,7 @@ while not server.started and time.monotonic() < deadline:
 try:
     port = server.servers[0].sockets[0].getsockname()[1]
     base = f"http://127.0.0.1:{port}"
-    token = _config.MISSION_CONTROL_V2_API_TOKEN  # never logged/printed
+    token = _config.CONTROL_CENTER_API_TOKEN  # never logged/printed
 
     def request(method, path, auth=True):
         req = urllib.request.Request(base + path, method=method)

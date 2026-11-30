@@ -7,14 +7,23 @@ from dotenv import load_dotenv
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(PROJECT_ROOT / ".env")
 
-MISSION_CONTROL_V2_API_TOKEN: str = os.getenv("MISSION_CONTROL_V2_API_TOKEN", "")
+CONTROL_CENTER_API_TOKEN: str = os.getenv("CONTROL_CENTER_API_TOKEN", "")
 BIND_HOST: str = os.getenv("BIND_HOST", "127.0.0.1")
 BIND_PORT: int = int(os.getenv("BIND_PORT", "8742"))
 VITE_DEV_PORT: int = 5173
 
-if not MISSION_CONTROL_V2_API_TOKEN or MISSION_CONTROL_V2_API_TOKEN == "change-me":
+# Pre-rename token variable. It is deliberately NOT used as a fallback; it is only detected so the
+# start-up error can tell the operator to rename it. Its value is never read into a message.
+_LEGACY_TOKEN_VAR = "MISSION_CONTROL_V2_API_TOKEN"
+
+if not CONTROL_CENTER_API_TOKEN or CONTROL_CENTER_API_TOKEN == "change-me":
+    if os.getenv(_LEGACY_TOKEN_VAR, "").strip():
+        raise RuntimeError(
+            f"CONTROL_CENTER_API_TOKEN is missing; rename {_LEGACY_TOKEN_VAR} to CONTROL_CENTER_API_TOKEN "
+            "in .env (the old name is no longer read)"
+        )
     raise RuntimeError(
-        "MISSION_CONTROL_V2_API_TOKEN is missing or still the placeholder; set it in .env"
+        "CONTROL_CENTER_API_TOKEN is missing or still the placeholder; set it in .env"
     )
 if BIND_HOST != "127.0.0.1":
     raise RuntimeError(f"BIND_HOST must be 127.0.0.1 (got {BIND_HOST!r}); this app is local-only")

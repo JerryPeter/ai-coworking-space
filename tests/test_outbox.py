@@ -39,7 +39,7 @@ from api import config  # noqa: E402
 from api.main import app  # noqa: E402
 from api.sources import outbox as src  # noqa: E402
 
-TOKEN = config.MISSION_CONTROL_V2_API_TOKEN
+TOKEN = config.CONTROL_CENTER_API_TOKEN
 AUTH = {"Authorization": f"Bearer {TOKEN}"}
 DRAFT = "20260101-120000-abc123"
 SUBJECT = "Quarterly numbers DUMMY-SUBJECT"

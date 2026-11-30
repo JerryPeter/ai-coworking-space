@@ -10,7 +10,7 @@ responses, with profile names and identities replaced by generic ones, unless ma
 
 - **Auth.** Every `/api/*` route needs `Authorization: Bearer <token>` (sole exception: the opt-in public
   feed `GET /api/public/office`, §12d). The token is the
-  `MISSION_CONTROL_V2_API_TOKEN` value in `.env`. The user pastes it into a token form once.
+  `CONTROL_CENTER_API_TOKEN` value in `.env`. The user pastes it into a token form once.
   Store it in `localStorage` (v1 used `mc_api_token`) and clear it on any 401. `/health` and the
   static frontend need no token.
 - **Read-only.** Nearly all endpoints are `GET`. Exceptions: `POST /api/graphify/update` (§12c) and the
