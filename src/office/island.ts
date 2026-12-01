@@ -24,7 +24,7 @@ export interface Island {
   group: THREE.Group;
   /** Goes into the scene (always visible). */
   sky: THREE.Mesh;
-  /** Cloud puffs below the island; goes into the scene, toggled with the other clouds. */
+  /** Cloud sea below the island + far cloud bank; goes into the scene, toggled with the other clouds. */
   lowClouds: THREE.Object3D;
   /** Top outline (x, z) of the main island, for placing edge props. */
   outline: THREE.Vector2[];
@@ -671,25 +671,42 @@ function starGeometry(): THREE.BufferGeometry {
   const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); return g;
 }
 
-/** 9 separate cloud puffs (34-46 m) below the island; one merged geometry. */
-function cloudSeaGeometry(seed: number): THREE.BufferGeometry {
+/** [x, y, z, width] per cloud; width sets the puff count and size. */
+type CloudDef = [number, number, number, number];
+
+/** Merged low-poly clouds: each one a wide flattened base of puffs with bigger domes stacked on its middle, so big
+ *  clouds read as heaped cumulus rather than one scaled-up puff. `flat` squashes the puffs vertically. */
+function cloudGeometry(defs: CloudDef[], seed: number, flat: number): THREE.BufferGeometry {
   const r = seeded(seed), parts: THREE.BufferGeometry[] = [];
-  // [x, y, z, width]: two wrapped round the crystal tip, the rest in a loose ring lower than the cliff boulders, so the
-  // island reads as floating above a cloud layer from the overview and the low side view (camera stays above y -6).
-  const puffs: [number, number, number, number][] = [
-    [-10, -96, -30, 46], [22, -86, -6, 34], [-88, -58, 34, 42], [92, -66, 4, 46], [-84, -72, -84, 40],
-    [70, -54, -118, 40], [4, -70, 96, 44], [-30, -62, -136, 38], [100, -78, 70, 36],
-  ];
-  for (const [x, y, z, w] of puffs) {
-    const cnt = 15 + Math.floor(r() * 9);
-    for (let i = 0; i < cnt; i++) {
-      const a = r() * Math.PI * 2, d = Math.sqrt(r()) * w * 0.42, rad = w * (0.1 + r() * 0.1) * (1 - (d / (w * 0.42)) * 0.45);
-      const g = new THREE.IcosahedronGeometry(rad, 0); g.deleteAttribute("uv");
-      parts.push(g.scale(1.25, 0.6, 1).rotateY(r() * 6).translate(x + Math.cos(a) * d, y + rad * 0.25 + r() * w * 0.08, z + Math.sin(a) * d * 0.7));
+  for (const [x, y, z, w] of defs) {
+    const n = Math.round(THREE.MathUtils.clamp(w * 0.45, 8, 64));
+    for (let i = 0; i < n; i++) {
+      const top = i >= n * 0.62, R = w * (top ? 0.24 : 0.46), a = r() * Math.PI * 2, d = Math.sqrt(r()) * R;
+      const rad = w * (top ? 0.11 + r() * 0.07 : 0.07 + r() * 0.06) * (1 - (d / R) * 0.4);
+      const g = new THREE.IcosahedronGeometry(rad, rad > 12 ? 1 : 0); g.deleteAttribute("uv");
+      const lift = top ? w * (0.05 + r() * 0.09) : r() * w * 0.03;
+      parts.push(g.scale(1.2, flat, 1).rotateY(r() * 6).translate(x + Math.cos(a) * d, y + lift, z + Math.sin(a) * d * 0.65));
     }
   }
   const g = mergeGeometries(parts); g.computeVertexNormals(); return g;
 }
+
+/** Cloud sea below the island (rotates with the low-cloud pivot; always below y -38, so it never sits between the
+ *  camera and the site). Mixed sizes: 4 big banks (115-150 m, the central one swallows the crystal tip), 4 medium,
+ *  9 small. */
+const SEA_CLOUDS: CloudDef[] = [
+  [0, -128, -22, 150], [-125, -102, 55, 120], [128, -110, -62, 130], [-35, -96, -175, 115],
+  [92, -66, 42, 55], [-96, -62, -58, 50], [28, -74, 108, 48], [64, -58, -132, 52],
+  [-62, -48, 82, 18], [72, -42, 92, 16], [-112, -40, -8, 22], [110, -50, 12, 20], [-22, -55, 140, 15],
+  [-72, -52, -128, 20], [122, -60, -118, 18], [42, -45, -152, 14], [-140, -70, 120, 24],
+];
+
+/** Far cloud bank north / east / west of the island (behind it from the overview camera, which looks north-east):
+ *  4 big heaped cumulus (70-95 m) on the horizon and 4 medium ones nearer; the small ones are townhall's 18 clouds. */
+const BANK_CLOUDS: CloudDef[] = [
+  [-150, 2, -235, 85], [40, 8, -275, 95], [195, 0, -160, 80], [-240, -4, -80, 70],
+  [-85, 22, -150, 36], [112, 26, -195, 32], [150, 16, -62, 30], [-160, 30, -150, 28],
+];
 
 /** Road-end gateway: two hexagonal stone pillars + a semicircular arch of stone blocks with bronze trim and a crystal keystone. */
 function gateGeometry(halfW: number, straight: number): THREE.BufferGeometry {
@@ -854,9 +871,15 @@ export function createIsland(opts: IslandOpts): Island {
 
   // --- cloud material, separate from townhall's mat() cache so style remaps never touch it ---
   const cloudMat = new THREE.MeshLambertMaterial({ color: "#ffffff", flatShading: true });
-  // Sea of big puffs below the island: one mesh on a pivot at the island centre, slow drift + bob.
+  // The cloud sea and the far bank sit 200-400 m from the overview camera, at or past the fog's far end, so they use
+  // an unfogged twin of cloudMat (same colours) or the big clouds would wash out into the sky.
+  const farCloudMat = new THREE.MeshLambertMaterial({ color: "#ffffff", flatShading: true, fog: false });
+  // Cloud sea below the island: one mesh on a pivot at the island centre, slow drift + bob.
   const lowClouds = new THREE.Group(); lowClouds.name = "islandLowClouds"; lowClouds.position.set(CX, 0, CZ);
-  const sea = new THREE.Mesh(cloudSeaGeometry(9090).translate(-CX, 0, -CZ), cloudMat); sea.name = "islandCloudSea"; lowClouds.add(sea);
+  const sea = new THREE.Mesh(cloudGeometry(SEA_CLOUDS, 9090, 0.6).translate(-CX, 0, -CZ), farCloudMat); sea.name = "islandCloudSea"; lowClouds.add(sea);
+  // Far bank: child of the pivot so it is toggled with the other clouds; it cancels the pivot's spin and only sways a
+  // few degrees, so it never swings round in front of the camera.
+  const bank = new THREE.Mesh(cloudGeometry(BANK_CLOUDS, 7171, 0.75).translate(-CX, 0, -CZ), farCloudMat); bank.name = "islandCloudBank"; lowClouds.add(bank);
   const mist = new THREE.Mesh(mistGeometry(wg.ends, 4343), cloudMat); mist.name = "islandFallMist"; group.add(mist);
 
   // --- birds: 3 flocks x 5-7, one InstancedMesh of wings (2 instances per bird), hidden at night ---
@@ -901,6 +924,7 @@ export function createIsland(opts: IslandOpts): Island {
     portalU.uTime.value = t;
     rocks.position.y = Math.sin(t * 0.35) * 0.9;
     lowClouds.rotation.y = t * 0.004; sea.position.y = Math.sin(t * 0.15) * 1.5;
+    bank.rotation.y = -lowClouds.rotation.y + Math.sin(t * 0.01) * 0.1; bank.position.y = Math.sin(t * 0.11 + 1) * 1.2;
     if (birds.visible) updateBirds(t);
   }
 
@@ -921,7 +945,7 @@ export function createIsland(opts: IslandOpts): Island {
     lift.value = th.night ? 0.12 : th.style === 3 ? 0.35 : 0.55;
     soilU.value.set(th.style === 2 ? "#b9ad9a" : th.style === 3 ? "#4a4038" : "#6b4a2e"); // hill soil follows the style
     (water.material as THREE.MeshBasicMaterial).color.set(th.night ? "#4d6680" : "#ffffff"); // unlit material: dim by hand at night
-    cloudMat.color.set(th.night ? "#4a5570" : "#ffffff");
+    cloudMat.color.set(th.night ? "#4a5570" : "#ffffff"); farCloudMat.color.copy(cloudMat.color);
     crownMat.color.set(th.style === 3 ? "#9aa39a" : "#ffffff"); trunkMat.color.set(th.style === 3 ? "#4a3a30" : "#5c4030");
     portalU.uGlow.value = th.night ? 1.25 : 1; portalU.uAlpha.value = th.night ? 0.75 : 0.55;
     birds.visible = !th.night;
