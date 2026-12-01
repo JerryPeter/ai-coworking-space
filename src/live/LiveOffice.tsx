@@ -3,7 +3,7 @@
 // shows task, reason or activity times. Selecting an agent never changes the URL.
 import { ChevronDown, ChevronUp, House, Minus, Moon, Plus, Sun, Tag } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CLAUDE_AGENT_ID, OPENCODE_AGENT_ID, OfficeScene3D, STATUS, webglAvailable, type AgentStatus, type OpenCodeState, type Preset } from "../office/OfficeScene3D";
+import { CLAUDE_AGENT_ID, ENGINE_PREFIX, OPENCODE_AGENT_ID, OfficeScene3D, STATUS, webglAvailable, type AgentStatus, type OpenCodeState, type Preset } from "../office/OfficeScene3D";
 import { MODE_KEY, readMode, readTod, store, TOD_KEY, type TimeOfDay } from "../office/palettes";
 import { LOCALES, setServerLocale, setUserLocale, t, useLocale, type TKey } from "../i18n";
 
@@ -28,8 +28,21 @@ interface PublicOffice {
   locale: string;
   agents: PublicAgent[];
   tools: { claude: PublicStatus; opencode: "working" | "standby" | "offline" };
+  /** CLI engines (opaque ids); builtin ones are already covered by `tools`. Absent on older APIs. */
+  engines?: PublicEngine[];
   generated_at: string;
 }
+interface PublicEngine {
+  id: string;
+  name: string;
+  builtin: null | "claude" | "opencode";
+  status: PublicStatus;
+  color: string;
+  glyph: string;
+  shape: string;
+  version: string | null;
+}
+const extraEngines = (d: PublicOffice | null) => (d?.engines ?? []).filter((e) => e.builtin === null);
 
 const FLOORS: { p: Preset; label: TKey; title: TKey }[] = [
   { p: 1, label: "office.floor.f1", title: "office.floor.f1Title" },
@@ -137,6 +150,11 @@ export default function LiveOffice() {
     s.setRobotState(c === "working" || c === "idle" ? c : "unknown", "");
     s.setOpenCodeState(opcState(data.tools?.opencode ?? ""), "");
     ids.push(CLAUDE_AGENT_ID, OPENCODE_AGENT_ID);
+    for (const e of extraEngines(data)) {
+      const sid = `${ENGINE_PREFIX}${e.id}`;
+      s.setEngineState(sid, e.status === "working" || e.status === "idle" ? e.status : "offline", e.name, "", { color: e.color, glyph: e.glyph, shape: e.shape, version: e.version });
+      ids.push(sid);
+    }
     s.retainAgents(ids);
   }, [data, ready]);
 
@@ -188,6 +206,10 @@ export default function LiveOffice() {
               {(data?.agents ?? []).map((a) => {
                 const st = STATUS[agentStatus(a.status)];
                 return <tr key={a.id}><td>{a.displayName}</td><td style={{ color: st.color, fontWeight: 600 }}>{t(st.labelKey)}</td></tr>;
+              })}
+              {extraEngines(data).map((e) => {
+                const st = STATUS[agentStatus(e.status)];
+                return <tr key={e.id}><td>{e.name}</td><td style={{ color: st.color, fontWeight: 600 }}>{t(st.labelKey)}</td></tr>;
               })}
             </tbody>
           </table>
