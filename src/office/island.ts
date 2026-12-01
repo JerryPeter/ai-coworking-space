@@ -20,6 +20,8 @@ export interface Island {
   sky: THREE.Mesh;
   /** Top outline (x, z) of the main island, for placing edge props. */
   outline: THREE.Vector2[];
+  /** Shared cloud material (white by day, #4a5570 at night); not part of the style remap. */
+  cloudMat: THREE.MeshLambertMaterial;
   update(dt: number, t: number): void;
   setTheme(th: IslandTheme): void;
 }
@@ -151,7 +153,7 @@ function painted(g: THREE.BufferGeometry, hex: string): THREE.BufferGeometry {
 
 /** Low fence 2 m inside the edge (posts + 2 rails), with 7 m gaps at the waterfalls. */
 function fenceGeometry(o: THREE.Vector2[], gaps: THREE.Vector2[]): THREE.BufferGeometry {
-  const pts = walk(inset(o, 2), 2.2).filter((q) => gaps.every((g) => q.p.distanceTo(g) > 3.5 + 2));
+  const pts = walk(inset(o, 2), 2.2).filter((q) => gaps.every((g) => q.p.distanceTo(g) > 4.1)); // ~7 m gap along the fence
   const parts: THREE.BufferGeometry[] = [];
   pts.forEach((q, i) => {
     parts.push(painted(new THREE.BoxGeometry(0.14, 0.62, 0.14).translate(q.p.x, 0.31, q.p.y), "#5c4a33"));
@@ -175,6 +177,42 @@ function edgeTreesGeometry(o: THREE.Vector2[], gaps: THREE.Vector2[], seed: numb
     parts.push(painted(new THREE.IcosahedronGeometry(1.5 * s, 0).rotateY(r() * 6).translate(x, 2.5 * s, z), i % 2 ? "#6fae3e" : "#8fcf55"));
   });
   return mergeGeometries(parts);
+}
+
+/** Waterfall strip texture: thin white/blue vertical streaks (64x256, tiles vertically). */
+function waterTexture(): THREE.CanvasTexture {
+  const c = document.createElement("canvas"); c.width = 64; c.height = 256;
+  const x = c.getContext("2d")!; const r = seeded(77);
+  x.fillStyle = "#9bd8f0"; x.fillRect(0, 0, 64, 256);
+  for (let i = 0; i < 46; i++) { x.fillStyle = r() < 0.6 ? "rgba(255,255,255,.75)" : "rgba(120,190,230,.7)"; x.fillRect(r() * 64, r() * 256, 1 + r() * 3, 20 + r() * 70); }
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(1, 3); return t;
+}
+
+/** Both falls + their short source streams on the grass, one geometry (top #d8f3ff -> bottom #8fd3ee). */
+function waterfallGeometry(spots: ReturnType<typeof waterfallSpots>): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const shade = (g: THREE.BufferGeometry, y0: number, y1: number) => {
+    const p = g.attributes.position, arr = new Float32Array(p.count * 3), a = new THREE.Color("#d8f3ff"), b = new THREE.Color("#8fd3ee"), c = new THREE.Color();
+    for (let i = 0; i < p.count; i++) { c.copy(a).lerp(b, THREE.MathUtils.clamp((y0 - p.getY(i)) / (y0 - y1), 0, 1)); arr.set([c.r, c.g, c.b], i * 3); }
+    g.setAttribute("color", new THREE.BufferAttribute(arr, 3)); return g;
+  };
+  for (const s of spots) {
+    const ang = Math.atan2(s.n.x, s.n.y), out = s.p.clone().addScaledVector(s.n, 0.3);
+    parts.push(shade(new THREE.PlaneGeometry(s.w, s.h).translate(0, -s.h / 2 + 0.05, 0).rotateY(ang).translate(out.x, 0, out.y), 0, -s.h));
+    const src = s.p.clone().addScaledVector(s.n, -1.4); // 3 m stream on the grass running to the edge
+    parts.push(shade(new THREE.PlaneGeometry(s.w * 0.7, 3.2).rotateX(-Math.PI / 2).rotateY(ang).translate(src.x, 0.05, src.y), 0.1, -10));
+  }
+  return mergeGeometries(parts);
+}
+
+/** ~400 stars on the upper half of the dome. */
+function starGeometry(): THREE.BufferGeometry {
+  const r = seeded(31337), pos: number[] = [];
+  for (let i = 0; i < 400; i++) {
+    const th = r() * Math.PI * 2, y = 0.08 + r() * 0.92, k = Math.sqrt(1 - y * y);
+    pos.push(Math.cos(th) * k * 480, y * 480, Math.sin(th) * k * 480);
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3)); return g;
 }
 
 const SKY_VS = `varying vec3 vP; void main() { vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
@@ -216,6 +254,40 @@ export function createIsland(opts: IslandOpts): Island {
   const fence = new THREE.Mesh(fenceGeometry(outline, wf.map((w) => w.p)), cliffMat); fence.name = "islandFence"; group.add(fence);
   const trees = new THREE.Mesh(edgeTreesGeometry(outline, wf.map((w) => w.p), 5150), cliffMat); trees.name = "islandEdgeTrees"; group.add(trees);
 
+  // --- waterfalls (1 mesh, UV-scrolled strip texture) ---
+  const waterTex = waterTexture();
+  const water = new THREE.Mesh(waterfallGeometry(wf), new THREE.MeshBasicMaterial({ map: waterTex, vertexColors: true, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide }));
+  water.name = "islandWaterfalls"; group.add(water);
+
+  // --- stars (night only), parented to the dome so they are not hidden with the site ---
+  const stars = new THREE.Points(starGeometry(), new THREE.PointsMaterial({ color: "#ffffff", size: 1.6, sizeAttenuation: false, fog: false, depthWrite: false }));
+  stars.name = "skyStars"; stars.visible = false; stars.frustumCulled = false; sky.add(stars);
+
+  // --- cloud material, separate from townhall's mat() cache so style remaps never touch it ---
+  const cloudMat = new THREE.MeshLambertMaterial({ color: "#ffffff", flatShading: true });
+
+  // --- birds: 3 x (2 triangle wings), slow orbits above the island, hidden at night ---
+  const wingGeo = new THREE.BufferGeometry();
+  wingGeo.setAttribute("position", new THREE.Float32BufferAttribute([0, 0, -0.35, 0, 0, 0.3, 1.1, 0, 0.05], 3)); wingGeo.computeVertexNormals();
+  const birdMat = new THREE.MeshBasicMaterial({ color: "#f2f2f2", side: THREE.DoubleSide });
+  const birds = [0, 1, 2].map((i) => {
+    const b = new THREE.Group(); b.name = "bird";
+    const wl = new THREE.Mesh(wingGeo, birdMat), wr = new THREE.Mesh(wingGeo, birdMat); wr.scale.x = -1; b.add(wl, wr);
+    group.add(b);
+    return { b, wl, wr, r: 30 + i * 7.5, y: 18 + i * 4, ph: i * 2.1, sp: 0.09 - i * 0.012 };
+  });
+
+  function update(dt: number, t: number) {
+    waterTex.offset.y = (waterTex.offset.y + dt * 0.6 / 10) % 1;
+    for (const k of birds) {
+      if (!k.b.visible) continue;
+      const a = k.ph + t * k.sp;
+      k.b.position.set(-8 + Math.cos(a) * k.r, k.y + Math.sin(t * 0.7 + k.ph) * 0.8, CZ + Math.sin(a) * k.r);
+      k.b.rotation.y = Math.PI - a; // nose (-z) along the counter-clockwise orbit tangent
+      const f = Math.sin(t * 7 + k.ph) * 0.55; k.wl.rotation.z = f; k.wr.rotation.z = -f;
+    }
+  }
+
   const tmp = new THREE.Color();
   function setTheme(th: IslandTheme) {
     const pal = SKY[th.style][th.night ? "night" : "day"];
@@ -229,11 +301,14 @@ export function createIsland(opts: IslandOpts): Island {
     if (scene.background instanceof THREE.Color) scene.background.copy(hz);
     const [near, far] = SKY_FOG[th.style === 3 ? "style3" : th.night ? "night" : "day"];
     if (scene.fog instanceof THREE.Fog) { scene.fog.color.copy(hz); scene.fog.near = near; scene.fog.far = far; }
+    stars.visible = th.night && th.weather === "clear";
+    cloudMat.color.set(th.night ? "#4a5570" : "#ffffff");
+    birds.forEach((k) => (k.b.visible = !th.night));
   }
 
   return {
-    group, sky, outline,
-    update(_dt: number, _t: number) { /* animated parts added later */ },
+    group, sky, outline, cloudMat,
+    update,
     setTheme,
   };
 }

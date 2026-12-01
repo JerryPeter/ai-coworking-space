@@ -668,9 +668,9 @@ export function createTownHall(scene: THREE.Scene, shadowSize = 4096): TownHall 
   }
   function StreetLamp(c = "#2f343a") { const o = G(); cy(o, 0.07, 0.09, 4.2, c, 0, 0, 0, 8); bx(o, 0.08, 0.08, 1.0, c, 0, 4.1, -0.5, false); bx(o, 0.35, 0.12, 0.5, c, 0, 4.0, -0.95, false); bx(o, 0.3, 0.02, 0.4, lampMat, 0, 3.98, -0.95, false); return o; }
   function Bench() { const o = G(); bx(o, 1.6, 0.06, 0.45, "#9a6a43", 0, 0.45, 0); bx(o, 1.6, 0.4, 0.05, "#9a6a43", 0, 0.55, 0.22, false); for (const s of [-1, 1]) bx(o, 0.06, 0.45, 0.4, "#2f343a", s * 0.7, 0, 0, false); return o; }
-  function Cloud() {
+  function Cloud(m: THREE.Material) {
     const o = G();
-    [[0, 0, 0, 2.2], [2, 0.3, 0.4, 1.7], [-2, 0.2, -0.2, 1.6], [0.8, 1.1, 0, 1.4]].forEach((a) => { const m = new THREE.Mesh(new THREE.IcosahedronGeometry(a[3], 0), mat("#ffffff")); m.position.set(a[0], a[1], a[2]); o.add(m); });
+    [[0, 0, 0, 2.2], [2, 0.3, 0.4, 1.7], [-2, 0.2, -0.2, 1.6], [0.8, 1.1, 0, 1.4]].forEach((a) => { const c = new THREE.Mesh(new THREE.IcosahedronGeometry(a[3], 0), m); c.position.set(a[0], a[1], a[2]); o.add(c); });
     return o;
   }
   function PStool(c?: string) { const o = G(); cy(o, 0.17, 0.13, 0.42, c || "#d64541", 0, 0, 0, 10); return o; }
@@ -1481,7 +1481,13 @@ export function createTownHall(scene: THREE.Scene, shadowSize = 4096): TownHall 
     });
     // guard & clouds (satpam uniform, same model in every style)
     put(g, Satpam(), 1150, 1880, 180, 0);
-    for (let i = 0; i < 26; i++) { const cl = Cloud(); cl.position.set(-110 + rnd() * 220, 22 + rnd() * 26, -120 + rnd() * 190); cl.scale.setScalar(0.7 + rnd() * 1.1); cl.rotation.y = rnd() * 6; scene.add(cl); clouds.push(cl); }
+    // 18 clouds above the island + 8 below/beside it (outside the footprint, slow orbit around the island centre).
+    const cm = island!.cloudMat;
+    for (let i = 0; i < 18; i++) { const cl = Cloud(cm); cl.position.set(-110 + rnd() * 220, 22 + rnd() * 26, -120 + rnd() * 190); cl.scale.setScalar(0.7 + rnd() * 1.1); cl.rotation.y = rnd() * 6; scene.add(cl); clouds.push(cl); }
+    for (let i = 0; i < 8; i++) {
+      const cl = Cloud(cm); const a = (i / 8) * Math.PI * 2 + rnd() * 0.5, r = 85 + rnd() * 40;
+      cl.userData.low = { a, r, y: -8 - rnd() * 20 }; cl.scale.setScalar(1 + rnd() * 0.9); cl.rotation.y = rnd() * 6; scene.add(cl); clouds.push(cl);
+    }
     roomLabel(g, "office.room.carPark", 1600, 1400, 1.6); roomLabel(g, "office.room.motorPark", 285, 1520, 1.6);
     roomLabel(g, "office.room.parking", 700, 1880, 1.2);
   }
@@ -1553,7 +1559,7 @@ export function createTownHall(scene: THREE.Scene, shadowSize = 4096): TownHall 
     streetLights.forEach((l) => (l.intensity = n ? 1.4 * PI * 1.5 : 0));
     cornerLamps.forEach((l) => (l.intensity = (n ? LAMP.nightI : LAMP.dayI) * PI));
     ringMats.forEach((m) => (m.emissiveIntensity = n ? 0.9 : 0.12)); letterMats.forEach((m) => (m.emissiveIntensity = n ? 0.9 : 0.25));
-    clouds.forEach((c) => (c.visible = !n && showClouds));
+    clouds.forEach((c) => (c.visible = showClouds)); // night: clouds stay, darker material (island.setTheme)
   }
 
   /* ====== Styles ====== */
@@ -1583,7 +1589,7 @@ export function createTownHall(scene: THREE.Scene, shadowSize = 4096): TownHall 
   function updateEnv() {
     site.visible = envScope === "all"; voidFloor.visible = envScope !== "all";
     (voidFloor.material as THREE.MeshLambertMaterial).color.set(styleNo === 3 ? "#26282b" : styleNo === 2 ? "#dde5f0" : "#cfd5db");
-    clouds.forEach((c) => (c.visible = showClouds && !nightOn));
+    clouds.forEach((c) => (c.visible = showClouds));
   }
   function applyStyle(n: StyleNo) {
     styleNo = n; const two = n === 2, three = n === 3; const grid = (GRID2 = GRID2 || gridCanvas(64));
@@ -1649,7 +1655,11 @@ export function createTownHall(scene: THREE.Scene, shadowSize = 4096): TownHall 
         if (v.p.position.x > ROAD_X1) v.p.position.x = ROAD_X0; if (v.p.position.x < ROAD_X0) v.p.position.x = ROAD_X1;
         for (const w of v.wheels) w.rotation.x -= (v.speed * dt) / v.r;
       }
-      for (const c of clouds) { c.position.x += dt * 0.6; if (c.position.x > 115) c.position.x = -115; }
+      for (const c of clouds) {
+        const lo = c.userData.low as { a: number; r: number; y: number } | undefined;
+        if (lo) { lo.a += dt * 0.006; c.position.set(Math.cos(lo.a) * lo.r, lo.y, -22 + Math.sin(lo.a) * lo.r); continue; }
+        c.position.x += dt * 0.6; if (c.position.x > 115) c.position.x = -115;
+      }
     },
   };
 }
