@@ -202,7 +202,8 @@ const HAIRS = [0x2b2320, 0x5a3a22, 0x1c1c1c, 0x8a5a34, 0x3a2a22, 0xc98a3c];
 const FONT = 'system-ui,-apple-system,"Segoe UI",Roboto,sans-serif';
 const SPEED = 2.4;
 const D2R = Math.PI / 180;
-const HOME_CAM = new THREE.Vector3(-34, 40, 50), HOME_TGT = new THREE.Vector3(0, 3, 2);
+// Floating-island overview: from the south-west, target slightly below the grass so the cliff shows.
+const HOME_CAM = new THREE.Vector3(-52, 46, 74), HOME_TGT = new THREE.Vector3(0, 0, -4);
 /** Stairwell (floor-plan px): x centre, bottom step edge, top step edge. Same footprint on floor 1 and 2. */
 const STAIR = { x: 1303, bottom: 1240, top: 1068 };
 
@@ -325,7 +326,7 @@ export class OfficeScene3D {
   private renderer: THREE.WebGLRenderer;
   private css: CSS2DRenderer;
   private scene = new THREE.Scene();
-  private camera = new THREE.PerspectiveCamera(38, 1, 0.1, 600);
+  private camera = new THREE.PerspectiveCamera(38, 1, 0.1, 800);
   private controls: OrbitControls;
   private th: TownHall;
   private nacs: NacCrowd;
@@ -390,7 +391,7 @@ export class OfficeScene3D {
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.target.copy(HOME_TGT);
     this.controls.enableDamping = true; this.controls.dampingFactor = 0.08;
-    this.controls.minDistance = 6; this.controls.maxDistance = 150;
+    this.controls.minDistance = 6; this.controls.maxDistance = 230; // far 800 > sky dome 500 + 230
     this.controls.maxPolarAngle = 86 * D2R;
     this.controls.autoRotateSpeed = 0.6;
     this.controls.addEventListener("start", this.onControlsStart);
@@ -1524,6 +1525,13 @@ export class OfficeScene3D {
     }
     for (const a of this.agents) a.tag.obj.visible = this.tagVisible(a);
   }
+  /** Keep the view on the floating island: pan box for the target, camera never below the cliff rim. */
+  private clampView() {
+    const tg = this.controls.target, before = tg.clone();
+    tg.set(THREE.MathUtils.clamp(tg.x, -60, 60), THREE.MathUtils.clamp(tg.y, -4, 40), THREE.MathUtils.clamp(tg.z, -95, 50));
+    this.camera.position.add(tg.clone().sub(before)); // move the camera with the target so clamping feels like a pan stop
+    if (this.camera.position.y < -6) this.camera.position.y = -6;
+  }
   private frame = (now: number) => {
     this.raf = requestAnimationFrame(this.frame);
     // Reference caps dt at 0.05 s; 0.25 keeps walking real-time on slow (software-GL) machines.
@@ -1540,6 +1548,7 @@ export class OfficeScene3D {
       if (k >= 1) this.tween = null;
     }
     this.controls.update();
+    this.clampView();
     for (const a of this.agents) { if (a.orb) this.stepOrb(a, dt, t); else if (a.terminal) this.stepTerminal(a, dt, t); else this.stepAgent(a, dt, t); }
     this.detailClock += dt;
     if (this.detailClock > 1) { this.detailClock = 0; if (this.selected) this.renderDetail(); }
