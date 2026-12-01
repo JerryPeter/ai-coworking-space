@@ -1483,7 +1483,7 @@ export function createTownHall(scene: THREE.Scene, shadowSize = 4096): TownHall 
     put(g, Satpam(), 1150, 1880, 180, 0);
     // 18 clouds above the island + 8 below/beside it (outside the footprint, slow orbit around the island centre).
     const cm = island!.cloudMat;
-    for (let i = 0; i < 18; i++) { const cl = Cloud(cm); cl.position.set(-110 + rnd() * 220, 22 + rnd() * 26, -120 + rnd() * 190); cl.scale.setScalar(0.7 + rnd() * 1.1); cl.rotation.y = rnd() * 6; scene.add(cl); clouds.push(cl); }
+    for (let i = 0; i < 18; i++) { const cl = Cloud(cm); cl.position.set(-110 + rnd() * 220, 22 + rnd() * 26, -140 + rnd() * 120); /* z <= -20: behind the island, off the overview camera path */ cl.scale.setScalar(0.7 + rnd() * 1.1); cl.rotation.y = rnd() * 6; scene.add(cl); clouds.push(cl); }
     for (let i = 0; i < 8; i++) {
       const cl = Cloud(cm); const a = (i / 8) * Math.PI * 2 + rnd() * 0.5, r = 85 + rnd() * 40;
       cl.userData.low = { a, r, y: -8 - rnd() * 20 }; cl.scale.setScalar(1 + rnd() * 0.9); cl.rotation.y = rnd() * 6; scene.add(cl); clouds.push(cl);
