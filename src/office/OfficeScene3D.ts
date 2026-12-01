@@ -63,6 +63,11 @@ export const CLAUDE_AGENT_ID = "claude_cli";
 export const OPENCODE_AGENT_ID = "opencode_engine";
 const CLAUDE_COLOR = "#F97316";
 const OPENCODE_COLOR = "#14B8A6";
+/** Scene id prefix of config-driven CLI engines (cli_engines without a builtin). */
+export const ENGINE_PREFIX = "engine:";
+export type EngineState = "working" | "idle" | "offline" | "unknown";
+/** Look of a CLI engine orb; everything comes from the API (no per-engine hardcoding). */
+export interface EngineMeta { color: string; glyph: string; shape: string; version: string | null }
 
 /** Extra per-agent info pushed with each state update. All optional; missing → "–". */
 export interface AgentMeta {
@@ -78,6 +83,8 @@ export interface AgentMeta {
   lastActive?: string | null;
   /** Why the API reports this state (shown as "Reason"). */
   reason?: string | null;
+  /** CLI engine look (ids starting with ENGINE_PREFIX only). */
+  engine?: EngineMeta;
 }
 
 export interface SceneOptions {
@@ -112,7 +119,7 @@ interface Sprite2D { c: HTMLCanvasElement; tex: THREE.CanvasTexture; sp: THREE.S
 interface Tag { obj: CSS2DObject; el: HTMLElement; dot: HTMLElement; name: HTMLElement }
 interface Waypoint { x: number; z: number; y: number; node?: string; switchTo?: FloorNo; yAfter?: number; spot?: Spot }
 
-interface AgentData { id: string; name: string; role: string; status: AgentStatus; task: string; color: string; lastActive: string | null; reason: string; seat?: string; figure?: string }
+interface AgentData { id: string; name: string; role: string; status: AgentStatus; task: string; color: string; lastActive: string | null; reason: string; seat?: string; figure?: string; engine?: EngineMeta }
 interface Agent3D {
   data: AgentData; group: THREE.Group; body: THREE.Group; lightMat: THREE.MeshBasicMaterial; shirt: THREE.MeshLambertMaterial;
   legL: THREE.Group; legR: THREE.Group; armL: THREE.Group; armR: THREE.Group;
@@ -144,7 +151,7 @@ interface Orb {
 }
 interface Terminal {
   float: THREE.Group;
-  mesh: THREE.Mesh<THREE.IcosahedronGeometry, THREE.MeshStandardMaterial>;
+  mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>;
   glow: THREE.Sprite;
   light: THREE.PointLight;
   texture: THREE.Texture;
@@ -156,6 +163,42 @@ interface Terminal {
 const ORB_POS = { x: wx(539), z: wz(800) };
 const OPENCODE_POS = { x: wx(620), z: wz(800) };
 const OPC_TEAL = 0x14B8A6;
+// CLI engine orbs (floor-plan px): first free slot, stable per engine. Slots 0-5 per CTO; 6-9 are tentative
+// (north row 680 sits ~1u south of the y632 wall) and still need a visual check.
+const ENGINE_SLOTS: [number, number][] = [
+  [701, 770], [782, 770], [539, 725], [620, 725], [701, 725], [782, 725],
+  [539, 680], [782, 680], [863, 680], [539, 880],
+];
+/** deskIdx of engine orbs = ENGINE_DESK0 + slot: never a real desk, keeps roster order stable. */
+const ENGINE_DESK0 = 100;
+/** "#RRGGBB" → "rgba(r,g,b,a)" for canvas gradients. */
+function hexRgba(hex: string, a: number): string {
+  const n = parseInt(/^#?([0-9a-f]{6})$/i.exec(hex)?.[1] ?? "6b7785", 16);
+  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+}
+function engineGeometry(shape: string): THREE.BufferGeometry {
+  switch (shape) {
+    case "dodeca": return new THREE.DodecahedronGeometry(ORB_R * 0.95, 0);
+    case "tetra": return new THREE.TetrahedronGeometry(ORB_R * 1.05, 0);
+    case "octa": return new THREE.OctahedronGeometry(ORB_R * 0.95, 0);
+    case "box": return new THREE.BoxGeometry(ORB_R * 1.3, ORB_R * 1.3, ORB_R * 1.3);
+    case "torus": return new THREE.TorusGeometry(ORB_R * 0.7, ORB_R * 0.3, 12, 24);
+    default: return new THREE.IcosahedronGeometry(ORB_R * 0.95, 1);
+  }
+}
+/** Roster avatar of a CLI engine: square tile in the engine colour with its glyph. */
+function drawEngineFace(color: string, glyph: string): string {
+  const c = document.createElement("canvas"); c.width = c.height = 64;
+  const g = c.getContext("2d");
+  if (!g) return "";
+  g.fillStyle = "#14161b"; g.fillRect(0, 0, 64, 64);
+  g.fillStyle = hexRgba(color, 0.22); g.fillRect(0, 0, 64, 64);
+  g.strokeStyle = color; g.lineWidth = 4; g.strokeRect(2, 2, 60, 60);
+  const text = glyph.slice(0, 4);
+  g.fillStyle = color; g.textAlign = "center"; g.textBaseline = "middle";
+  g.font = `700 ${text.length > 2 ? 18 : 26}px ${FONT}`; g.fillText(text, 32, 34);
+  return c.toDataURL();
+}
 const ORB_Y = 1.6;   // centre height above the floor (about a character's shoulder)
 const ORB_R = 0.5;   // mascot radius (1u across, roughly one character)
 const ORB_EMBERS = 80, ORB_TENDRILS = 16, ORB_SEG = 14;
@@ -470,6 +513,18 @@ export class OfficeScene3D {
     this.setAgentState(OPENCODE_AGENT_ID, status, "OpenCode", label, { role: tr("office.role.opencode"), color: OPENCODE_COLOR, desk: 10 });
   }
 
+  /** Config-driven CLI engine (id = ENGINE_PREFIX + engine id) as a coloured orb on floor 2; no desk, no bulb. */
+  setEngineState(sceneId: string, state: EngineState, name: string, label: string, meta: EngineMeta) {
+    const status: AgentStatus = state === "working" ? "working" : state === "idle" ? "idle" : state === "offline" ? "offline" : "error";
+    const old = this.byId.get(sceneId)?.data.engine;
+    // Colour/shape are baked into the mesh, glow texture and light: rebuild the orb when they change.
+    if (old && (old.color !== meta.color || old.shape !== meta.shape)) this.removeAgent(this.byId.get(sceneId)!);
+    const cur = this.byId.get(sceneId);
+    if (cur) cur.data.engine = { ...meta }; // glyph/version; setAgentState marks the roster dirty
+    const role = tr("office.role.cliEngine") + (meta.version ? " · v" + meta.version : "");
+    this.setAgentState(sceneId, status, name, label, { role, color: meta.color, engine: { ...meta } });
+  }
+
   /** Remove every agent whose id is not in `ids` (e.g. a profile that disappeared from the API). */
   retainAgents(ids: Iterable<string>) {
     const keep = new Set(ids);
@@ -711,6 +766,7 @@ export class OfficeScene3D {
   private buildAgent(d: AgentData, deskIdx: number): Agent3D {
     if (d.id === CLAUDE_AGENT_ID) return this.buildOrb(d, deskIdx);
     if (d.id === OPENCODE_AGENT_ID) return this.buildTerminal(d, deskIdx);
+    if (d.id.startsWith(ENGINE_PREFIX)) return this.buildTerminal(d, deskIdx);
     if (d.figure === "cat") return this.buildCatFigure(d, deskIdx);
     const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
     const sm = new THREE.MeshLambertMaterial({ color: d.color }), skin = SKINS[deskIdx % SKINS.length], hair = HAIRS[(deskIdx * 5 + 2) % HAIRS.length];
@@ -828,23 +884,32 @@ export class OfficeScene3D {
 
   private toolState(s: AgentStatus): ToolStatus { return s === "working" ? "working" : s === "idle" ? "idle" : "unknown"; }
 
-  /** OpenCode: a quiet, dark teal-glowing faceted orb; state comes from GET /api/agents/tools. */
+  /** OpenCode: a quiet, dark teal-glowing faceted orb; state comes from GET /api/agents/tools.
+   *  Config-driven CLI engines reuse it with the engine's own colour (emissive/glow/light) and shape. */
   private buildTerminal(d: AgentData, deskIdx: number): Agent3D {
     const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
     const float = new THREE.Group(); float.position.y = ORB_Y; g.add(float);
+    const eng = d.id.startsWith(ENGINE_PREFIX) ? d.engine : undefined;
+    const tint = eng ? new THREE.Color(eng.color).getHex() : OPC_TEAL;
     const material = new THREE.MeshStandardMaterial({
-      color: 0x0f0f0f, emissive: OPC_TEAL, emissiveIntensity: 0.15,
+      color: 0x0f0f0f, emissive: tint, emissiveIntensity: 0.15,
       roughness: 0.35, metalness: 0.6, flatShading: true,
     });
-    const mesh = new THREE.Mesh(this.geo("opcOrb", () => new THREE.IcosahedronGeometry(ORB_R * 0.95, 1)), material);
+    const geometry = eng
+      ? this.geo("engOrb:" + eng.shape, () => engineGeometry(eng.shape))
+      : this.geo("opcOrb", () => new THREE.IcosahedronGeometry(ORB_R * 0.95, 1));
+    const mesh = new THREE.Mesh(geometry, material);
     mesh.renderOrder = 2; float.add(mesh);
 
-    const texture = gradientTexture(128, [[0, "rgba(20,184,166,0.6)"], [1, "rgba(20,184,166,0)"]]);
+    // Per-agent texture (disposed in removeAgent), never shared between orbs.
+    const texture = eng
+      ? gradientTexture(128, [[0, hexRgba(eng.color, 0.6)], [1, hexRgba(eng.color, 0)]])
+      : gradientTexture(128, [[0, "rgba(20,184,166,0.6)"], [1, "rgba(20,184,166,0)"]]);
     const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, transparent: true, depthWrite: false, opacity: 0.08 }));
     glow.scale.setScalar(ORB_R * 2 * 1.8); glow.renderOrder = 1; float.add(glow);
 
     // Never toggle light.visible: changing the light count recompiles scene materials.
-    const light = new THREE.PointLight(OPC_TEAL, 0, 3, 2); float.add(light);
+    const light = new THREE.PointLight(tint, 0, 3, 2); float.add(light);
     const hit = this.box(g, 1.1, 1.3, 1.1, 0, ORB_Y - 0.65, 0, this.HIT); hit.castShadow = false; hit.receiveShadow = false;
     const ring = new THREE.Mesh(this.geo("ring", () => new THREE.RingGeometry(0.5, 0.64, 28)),
       new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, transparent: true, opacity: 0.95, depthTest: false }));
@@ -1060,14 +1125,18 @@ export class OfficeScene3D {
   private addAgent(id: string, status: AgentStatus, name: string, task: string | null | undefined, meta: AgentMeta) {
     const used = new Set(this.agents.map((x) => x.deskIdx));
     const nDesks = this.th.deskScreens.length;
+    const isEngine = id.startsWith(ENGINE_PREFIX);
     let desk = meta.desk;
-    if (desk === undefined || desk < 0 || desk >= nDesks || used.has(desk)) {
+    if (isEngine) { // engines never take a desk: deskIdx = ENGINE_DESK0 + first free slot
+      const slot = ENGINE_SLOTS.findIndex((_, i) => !used.has(ENGINE_DESK0 + i));
+      desk = ENGINE_DESK0 + (slot >= 0 ? slot : ENGINE_SLOTS.length + this.agents.length);
+    } else if (desk === undefined || desk < 0 || desk >= nDesks || used.has(desk)) {
       desk = [...Array(nDesks).keys()].find((i) => !used.has(i)) ?? this.agents.length % nDesks;
     }
     const d: AgentData = {
       id, name: name || id, role: meta.role ?? "", status: STATUS[status] ? status : "idle", task: task ?? "",
       color: meta.color || "#6b7785", lastActive: meta.lastActive ?? null, reason: meta.reason ?? "",
-      seat: meta.seat, figure: meta.figure,
+      seat: meta.seat, figure: meta.figure, engine: isEngine && meta.engine ? { ...meta.engine } : undefined,
     };
     const a = this.buildAgent(d, desk);
     a.tag.el.addEventListener("click", () => { this.select(a.data.id); this.opts.onSelect?.(a.data.id); });
@@ -1078,7 +1147,12 @@ export class OfficeScene3D {
       a.group.position.set(ORB_POS.x, FT, ORB_POS.z); a.atSpot = true; this.deskGlow(a); this.ctoFX(a);
     } else if (a.terminal) {
       a.floor = 2; this.th.floors[2].add(a.group);
-      a.group.position.set(OPENCODE_POS.x, FT, OPENCODE_POS.z); a.atSpot = true;
+      if (isEngine) {
+        // Overflow beyond the slot table (> 10 engines) wraps around; the API caps engines at 12 incl. builtins.
+        const [px, py] = ENGINE_SLOTS[(a.deskIdx - ENGINE_DESK0) % ENGINE_SLOTS.length];
+        a.group.position.set(wx(px), FT, wz(py));
+      } else a.group.position.set(OPENCODE_POS.x, FT, OPENCODE_POS.z);
+      a.atSpot = true;
     } else {
       const s = this.pickSpot(a);
       if (s) this.place(a, s);
@@ -1254,6 +1328,7 @@ export class OfficeScene3D {
   }
   private locText(a: Agent3D) {
     if (a.orb) return tr("office.loc.claude");
+    if (a.data.engine) return tr("office.loc.engine", { name: a.data.name });
     if (a.terminal) return tr("office.loc.opencode");
     // Seat-holders (e.g. seat "coo" → COO office) get their room from the spot itself: "COO Office, floor 2".
     const s = a.spot; if (!s) return "–";
@@ -1333,6 +1408,13 @@ export class OfficeScene3D {
     this.applySidebar();
   }
   private faceIcon(a: Agent3D) {
+    const eng = a.data.engine;
+    if (eng) {
+      const k = "eng:" + eng.color + ":" + eng.glyph;
+      let u = this.faces.get(k);
+      if (u === undefined) { u = drawEngineFace(eng.color, eng.glyph); this.faces.set(k, u); }
+      return u;
+    }
     const orb = a.orb ? a.orb.state : null;
     const skin = hex6(SKINS[a.deskIdx % SKINS.length]), hair = hex6(HAIRS[(a.deskIdx * 5 + 2) % HAIRS.length]);
     const key = orb ? "orb:" + orb : skin + hair + a.data.color;
@@ -1342,7 +1424,7 @@ export class OfficeScene3D {
   }
   /** Platform group of an agent: Claude Code CLI (orb) + OpenCode engine (terminal) are "tools". */
   private groupOf(a: Agent3D): PlatformGroup {
-    if (a.terminal || a.orb || a.data.id === CLAUDE_AGENT_ID || a.data.id === OPENCODE_AGENT_ID) return "tools";
+    if (a.terminal || a.orb || a.data.id === CLAUDE_AGENT_ID || a.data.id === OPENCODE_AGENT_ID || a.data.id.startsWith(ENGINE_PREFIX)) return "tools";
     return a.data.id.startsWith("openclaw:") ? "openclaw" : "hermes";
   }
   private renderRoster() {
@@ -1377,9 +1459,17 @@ export class OfficeScene3D {
     if (a.data.status === "offline") b.classList.add("o3d-off");
     const st = el("i"); st.style.background = STATUS[a.data.status].color; av.appendChild(st);
     const oc = a.data.id.startsWith("openclaw:");
+    const eng = a.data.engine;
     const engine = !!a.terminal;
-    const fw = el("span", "o3d-fw " + (engine ? "badge-opencode" : oc ? "badge-openclaw" : "badge-hermes"), engine ? "OPC" : oc ? "OC" : "H");
-    fw.title = tr(engine ? "office.roster.badgeOpencode" : oc ? "office.roster.badgeOpenclaw" : "office.roster.badgeHermes");
+    let fw: HTMLSpanElement;
+    if (eng) { // colour comes from the API, so inline style + one generic class
+      fw = el("span", "o3d-fw o3d-fw-engine", eng.glyph);
+      fw.style.background = eng.color + "24"; fw.style.color = eng.color; fw.style.borderColor = eng.color + "59";
+      fw.title = tr("office.roster.badgeEngine", { name: a.data.name });
+    } else {
+      fw = el("span", "o3d-fw " + (engine ? "badge-opencode" : oc ? "badge-openclaw" : "badge-hermes"), engine ? "OPC" : oc ? "OC" : "H");
+      fw.title = tr(engine ? "office.roster.badgeOpencode" : oc ? "office.roster.badgeOpenclaw" : "office.roster.badgeHermes");
+    }
     const nm = el("span", "o3d-name"); nm.append(fw, el("span", "truncate", capLabel(a.data.name)));
     const who = el("span", "o3d-who"); who.appendChild(nm);
     const sm = el("small", "", tr(STATUS[a.data.status].labelKey)); sm.style.color = STATUS[a.data.status].color; who.appendChild(sm);
@@ -1401,7 +1491,8 @@ export class OfficeScene3D {
       [tr("office.detail.activity"), a.data.lastActive && !isNaN(Date.parse(a.data.lastActive)) ? ago(Date.parse(a.data.lastActive)) : "–"],
       [tr("office.detail.since"), a.since ? ago(a.since) : "–"],
     ];
-    if (this.opts.publicMode) rows.splice(0, rows.length, rows[1]); // public page: status only, never task/reason/times
+    if (a.data.engine) rows.splice(1, 0, [tr("office.detail.version"), a.data.engine.version ? "v" + a.data.engine.version : "–"]);
+    if (this.opts.publicMode) rows.splice(0, rows.length, [tr("office.detail.status"), tr(STATUS[a.data.status].labelKey), STATUS[a.data.status].color]); // public page: status only, never task/reason/times
     dl.textContent = "";
     rows.forEach(([k, v, color]) => {
       const dd = el("dd", "", v);
