@@ -202,8 +202,9 @@ const HAIRS = [0x2b2320, 0x5a3a22, 0x1c1c1c, 0x8a5a34, 0x3a2a22, 0xc98a3c];
 const FONT = 'system-ui,-apple-system,"Segoe UI",Roboto,sans-serif';
 const SPEED = 2.4;
 const D2R = Math.PI / 180;
-// Floating-island overview: from the south-west, target slightly below the grass so the cliff shows.
-const HOME_CAM = new THREE.Vector3(-70, 56, 100), HOME_TGT = new THREE.Vector3(0, -2, -8);
+// Floating-island overview: from the south-west, target slightly below the grass so the jagged cliff, the portals
+// at both road ends and the cloud puffs below fit in the frame.
+const HOME_CAM = new THREE.Vector3(-86, 70, 124), HOME_TGT = new THREE.Vector3(4, -5, -6);
 /** Stairwell (floor-plan px): x centre, bottom step edge, top step edge. Same footprint on floor 1 and 2. */
 const STAIR = { x: 1303, bottom: 1240, top: 1068 };
 

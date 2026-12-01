@@ -13,7 +13,6 @@
 // - The DOM toolbar is replaced by the methods on the returned TownHall object (driven by Office.tsx).
 import * as THREE from "three";
 import { CSS2DObject } from "three/examples/jsm/renderers/CSS2DRenderer.js";
-import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { t as tr, type TKey } from "../i18n";
 import { createIsland, type Island } from "./island";
 
@@ -1226,15 +1225,16 @@ export function createTownHall(scene: THREE.Scene, shadowSize = 4096): TownHall 
   /* ---------- SITE ---------- */
   let vendGroup: THREE.Group | null = null;
   const walkers: { p: THREE.Group; dir: number; speed: number; ph: number }[] = [];
-  // Road traffic: moves along X and wraps at the road ends (wx(-1100)..wx(3100), inside the shrub plugs); wheels spin with speed.
+  // Road traffic: moves along X and wraps at the road ends (the two portals, wx(-1400)..wx(3400)); wheels spin with speed.
   const vehicles: { p: THREE.Group; dir: number; speed: number; wheels: THREE.Mesh[]; r: number }[] = [];
-  const ROAD_X0 = wx(-1100), ROAD_X1 = wx(3100);
+  const ROAD_X0 = wx(-1400), ROAD_X1 = wx(3400);
   const clouds: THREE.Group[] = []; const streetLights: THREE.PointLight[] = [];
   let island: Island | null = null;
   function buildSite(g: THREE.Group) {
     CUR = 0;
     // Floating island: grass top + faceted cliff live in the site group, the sky dome in the scene.
-    island = createIsland({ scene, grassMat: mat(C.grass) }); g.add(island.group); scene.add(island.sky);
+    island = createIsland({ scene, grassMat: mat(C.grass), road: { x0: ROAD_X0, x1: ROAD_X1, z: wz(2470), w: 9 } });
+    g.add(island.group); scene.add(island.sky, island.lowClouds);
     // ===== sports area =====
     patch(g, 445, -1250, 1808, 303, "#3f6f58", { y: 0, th: 0.04 });
     const L = (x1: number, y1: number, x2: number, y2: number, w = 0.06) => { const a = wx(x1), b = wx(x2), c = wz(y1), d = wz(y2); bx(g, Math.max(Math.abs(b - a), w), 0.01, Math.max(Math.abs(d - c), w), "#ffffff", (a + b) / 2, 0.075, (c + d) / 2, false); };
@@ -1360,19 +1360,11 @@ export function createTownHall(scene: THREE.Scene, shadowSize = 4096): TownHall 
       const m = new THREE.Mesh(UB, new THREE.MeshLambertMaterial({ map: t })); if (hz) m.scale.set(len, 0.02, 0.4); else m.scale.set(0.4, 0.02, len); m.position.set(wx((x1 + x2) / 2), 0.13, wz((y1 + y2) / 2)); m.receiveShadow = true; g.add(m);
     };
     tac(-1100, 2115, -320, 2115); tac(-320, 2115, -320, 2205); tac(-320, 2205, 20, 2205); tac(20, 2205, 20, 2115); tac(20, 2115, 3100, 2115);
-    patch(g, -1100, 2268, 3100, 2290, "#8a3b22", { y: 0, th: 0.15 });
-    patch(g, -1100, 2290, 3100, 2650, "#4b4f55", { y: 0, th: 0.03 }); bx(g, 84, 0.16, 0.12, "#b9bcbf", wx(1000), 0, wz(2291), false);
-    for (let x = -1100; x + 170 < 3100; x += 220) bx(g, 2.2, 0.01, 0.14, "#ffffff", wx(x + 60), 0.035, wz(2470), false);
-    bx(g, 84, 0.01, 0.1, "#e8e8e8", wx(1000), 0.035, wz(2304), false); bx(g, 84, 0.01, 0.1, "#e8e8e8", wx(1000), 0.035, wz(2636), false);
-    // Road ends (island edge): asphalt turning circles closed by a dense shrub plug, so wrapping traffic disappears into it.
-    {
-      const rz = wz(2470), circ = [ROAD_X0, ROAD_X1].map((x) => new THREE.CircleGeometry(5, 18).rotateX(-Math.PI / 2).translate(x, 0.025, rz));
-      g.add(new THREE.Mesh(mergeGeometries(circ), mat("#4b4f55")));
-      const bush: THREE.BufferGeometry[] = [];
-      for (const sx of [-1, 1]) for (const [dx, dz, r] of [[3.2, -3.4, 1.3], [4.4, -1.4, 1.4], [4.8, 0.8, 1.35], [4.2, 2.9, 1.3], [2.8, 4.2, 1.2]])
-        bush.push(new THREE.IcosahedronGeometry(r, 0).rotateY(dx + dz).translate(sx * (42 + dx), r * 0.55, rz + dz));
-      g.add(new THREE.Mesh(mergeGeometries(bush), mat("#4f7a3a", { flatShading: true })));
-    }
+    // Road runs portal to portal (ROAD_X0..ROAD_X1); the gateways themselves are built in island.ts.
+    patch(g, -1400, 2268, 3400, 2290, "#8a3b22", { y: 0, th: 0.15 });
+    patch(g, -1400, 2290, 3400, 2650, "#4b4f55", { y: 0, th: 0.03 }); bx(g, 96, 0.16, 0.12, "#b9bcbf", wx(1000), 0, wz(2291), false);
+    for (let x = -1400; x + 170 < 3400; x += 220) bx(g, 2.2, 0.01, 0.14, "#ffffff", wx(x + 60), 0.035, wz(2470), false);
+    bx(g, 96, 0.01, 0.1, "#e8e8e8", wx(1000), 0.035, wz(2304), false); bx(g, 96, 0.01, 0.1, "#e8e8e8", wx(1000), 0.035, wz(2636), false);
     // hedge + white planters along the office fence
     // Segments stop at the two gates (gaps 940-1160 / 1340-1760 in the fence above); shrubs (r <= 0.5 m = 25 px) stay inside.
     for (const [a, b] of [[-1100, 940], [1160, 1340], [1760, 3100]]) {
@@ -1481,13 +1473,9 @@ export function createTownHall(scene: THREE.Scene, shadowSize = 4096): TownHall 
     });
     // guard & clouds (satpam uniform, same model in every style)
     put(g, Satpam(), 1150, 1880, 180, 0);
-    // 18 clouds above the island + 8 below/beside it (outside the footprint, slow orbit around the island centre).
+    // 18 clouds above the island; the big puffs below it are island.lowClouds (one merged mesh).
     const cm = island!.cloudMat;
     for (let i = 0; i < 18; i++) { const cl = Cloud(cm); cl.position.set(-110 + rnd() * 220, 22 + rnd() * 26, -140 + rnd() * 120); /* z <= -20: behind the island, off the overview camera path */ cl.scale.setScalar(0.7 + rnd() * 1.1); cl.rotation.y = rnd() * 6; scene.add(cl); clouds.push(cl); }
-    for (let i = 0; i < 8; i++) {
-      const cl = Cloud(cm); const a = (i / 8) * Math.PI * 2 + rnd() * 0.5, r = 85 + rnd() * 40;
-      cl.userData.low = { a, r, y: -8 - rnd() * 20 }; cl.scale.setScalar(1 + rnd() * 0.9); cl.rotation.y = rnd() * 6; scene.add(cl); clouds.push(cl);
-    }
     roomLabel(g, "office.room.carPark", 1600, 1400, 1.6); roomLabel(g, "office.room.motorPark", 285, 1520, 1.6);
     roomLabel(g, "office.room.parking", 700, 1880, 1.2);
   }
@@ -1560,6 +1548,7 @@ export function createTownHall(scene: THREE.Scene, shadowSize = 4096): TownHall 
     cornerLamps.forEach((l) => (l.intensity = (n ? LAMP.nightI : LAMP.dayI) * PI));
     ringMats.forEach((m) => (m.emissiveIntensity = n ? 0.9 : 0.12)); letterMats.forEach((m) => (m.emissiveIntensity = n ? 0.9 : 0.25));
     clouds.forEach((c) => (c.visible = showClouds)); // night: clouds stay, darker material (island.setTheme)
+    if (island) island.lowClouds.visible = showClouds;
   }
 
   /* ====== Styles ====== */
@@ -1589,7 +1578,7 @@ export function createTownHall(scene: THREE.Scene, shadowSize = 4096): TownHall 
   function updateEnv() {
     site.visible = envScope === "all"; voidFloor.visible = envScope !== "all";
     (voidFloor.material as THREE.MeshLambertMaterial).color.set(styleNo === 3 ? "#26282b" : styleNo === 2 ? "#dde5f0" : "#cfd5db");
-    clouds.forEach((c) => (c.visible = showClouds));
+    clouds.forEach((c) => (c.visible = showClouds)); if (island) island.lowClouds.visible = showClouds;
   }
   function applyStyle(n: StyleNo) {
     styleNo = n; const two = n === 2, three = n === 3; const grid = (GRID2 = GRID2 || gridCanvas(64));
@@ -1655,11 +1644,7 @@ export function createTownHall(scene: THREE.Scene, shadowSize = 4096): TownHall 
         if (v.p.position.x > ROAD_X1) v.p.position.x = ROAD_X0; if (v.p.position.x < ROAD_X0) v.p.position.x = ROAD_X1;
         for (const w of v.wheels) w.rotation.x -= (v.speed * dt) / v.r;
       }
-      for (const c of clouds) {
-        const lo = c.userData.low as { a: number; r: number; y: number } | undefined;
-        if (lo) { lo.a += dt * 0.006; c.position.set(Math.cos(lo.a) * lo.r, lo.y, -22 + Math.sin(lo.a) * lo.r); continue; }
-        c.position.x += dt * 0.6; if (c.position.x > 115) c.position.x = -115;
-      }
+      for (const c of clouds) { c.position.x += dt * 0.6; if (c.position.x > 115) c.position.x = -115; }
     },
   };
 }
