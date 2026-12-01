@@ -1231,6 +1231,8 @@ export function createTownHall(scene: THREE.Scene, shadowSize = 4096): TownHall 
   const vehicles: { p: THREE.Group; dir: number; speed: number; wheels: THREE.Mesh[]; r: number }[] = [];
   const ROAD_X0 = wx(-1400), ROAD_X1 = wx(3400);
   const clouds: THREE.Group[] = []; const streetLights: THREE.PointLight[] = [];
+  /** Trees outside the office fence (sidewalk row + free-standing trees); toggled by setTrees. */
+  const outerTrees: THREE.Object3D[] = [];
   let island: Island | null = null;
   function buildSite(g: THREE.Group) {
     CUR = 0;
@@ -1378,7 +1380,7 @@ export function createTownHall(scene: THREE.Scene, shadowSize = 4096): TownHall 
     const vend = [[2270, 100]];
     // Keep both gate corridors clear: gate gaps ±60 px margin for the 1.25 m mulch pit.
     const gateLane = [[880, 1220], [1280, 1820]];
-    for (let x = -1050; x < 3100; x += 240) { if (vend.some((v) => Math.abs(x - v[0]) < v[1]) || gateLane.some(([a, b]) => x >= a && x <= b)) continue; put(g, MulchPit(), x, 2235, 0, 0); put(g, TreeSlim(0.95 + rnd() * 0.2), x, 2235, rnd() * 360, 0.14); }
+    for (let x = -1050; x < 3100; x += 240) { if (vend.some((v) => Math.abs(x - v[0]) < v[1]) || gateLane.some(([a, b]) => x >= a && x <= b)) continue; put(g, MulchPit(), x, 2235, 0, 0); outerTrees.push(put(g, TreeSlim(0.95 + rnd() * 0.2), x, 2235, rnd() * 360, 0.14)); }
     [-1000, -850, 830, 2510, 2680].forEach((x) => put(g, ParkBench(), x, 2210, 0, 0.12));
     [-1050, -490, 470, 1180, 2150, 3050].forEach((x) => { put(g, StreetLamp("#e8e8e8"), x, 2278, 180, 0.12); const pl = new THREE.PointLight("#ffd98a", 0, 16, 1); pl.position.set(wx(x), 3.8, wz(2278) + 0.95); g.add(pl); streetLights.push(pl); });
     // street vendors (group, toggled from the visual settings)
@@ -1398,7 +1400,7 @@ export function createTownHall(scene: THREE.Scene, shadowSize = 4096): TownHall 
     // trees
     [[250, 200, 1.2], [140, 470, 1], [330, 640, 1.3], [190, 900, 1.1], [330, 1140, 1], [110, 1180, 0.9], [620, -3000, 1.2], [1000, -3030, 1.4], [1400, -2990, 1.1], [1760, -3020, 1.3], [120, -2300, 1.2], [2120, -2300, 1.3], [150, -2900, 1.1], [2100, -2950, 1.2], [250, -600, 1.2], [2000, -500, 1.3], [250, -1500, 1.3], [2000, -1600, 1.2],
       [1960, 300, 1.2], [2060, 720, 1.4], [1930, 1120, 1], [2070, 1520, 1.3], [1950, 1860, 1.1], [-120, 1520, 1.2], [-160, 1900, 1], [200, 2760, 1.3], [820, 2790, 1.1], [1500, 2760, 1.4], [2150, 2780, 1.2], [-400, 2770, 1]]
-      .forEach((t, i) => put(g, Tree(t[2], i % 2), t[0], t[1], rnd() * 360, 0));
+      .forEach((t, i) => outerTrees.push(put(g, Tree(t[2], i % 2), t[0], t[1], rnd() * 360, 0))); // all outside the office fence
     // pedestrians
     const shirts = ["#e07a3f", "#3fa06b", "#d14f6a", "#3f7fd1"];
     for (let i = 0; i < 4; i++) {
@@ -1581,6 +1583,7 @@ export function createTownHall(scene: THREE.Scene, shadowSize = 4096): TownHall 
     site.visible = envScope === "all"; voidFloor.visible = envScope !== "all";
     (voidFloor.material as THREE.MeshLambertMaterial).color.set(styleNo === 3 ? "#26282b" : styleNo === 2 ? "#dde5f0" : "#cfd5db");
     clouds.forEach((c) => (c.visible = showClouds)); island?.setClouds(showClouds); island?.setTrees(showTrees);
+    outerTrees.forEach((o) => (o.visible = showTrees));
   }
   function applyStyle(n: StyleNo) {
     styleNo = n; const two = n === 2, three = n === 3; const grid = (GRID2 = GRID2 || gridCanvas(64));
