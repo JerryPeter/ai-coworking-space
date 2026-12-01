@@ -87,6 +87,8 @@ export interface SceneOptions {
   reducedMotion?: boolean;
   /** Public read-only page (/live): the detail panel shows only the agent's name and status. */
   publicMode?: boolean;
+  /** Add a third "Options" tab to the right-hand panel; its (empty) body is `optionsPane`, filled by the caller. */
+  optionsTab?: boolean;
 }
 
 export function webglAvailable(): boolean {
@@ -242,11 +244,11 @@ const SIDEBAR_KEY = "mc.office.sidebarOpen";
 function readSidebarOpen() {
   try { return localStorage.getItem(SIDEBAR_KEY) !== "false"; } catch { return true; }
 }
-/** Active tab of the right-hand panel: agent roster or room shortcuts. */
-type RosterTab = "agents" | "rooms";
+/** Active tab of the right-hand panel: agent roster, room shortcuts, or display options (dashboard only). */
+type RosterTab = "agents" | "rooms" | "options";
 const ROSTER_TAB_KEY = "mc.office.rosterTab";
 function readRosterTab(): RosterTab {
-  try { return localStorage.getItem(ROSTER_TAB_KEY) === "rooms" ? "rooms" : "agents"; } catch { return "agents"; }
+  try { const v = localStorage.getItem(ROSTER_TAB_KEY); return v === "rooms" || v === "options" ? v : "agents"; } catch { return "agents"; }
 }
 type PlatformGroup = "hermes" | "openclaw" | "tools";
 /** Group headings: proper names stay literal, "tools" is a dictionary key (translated when rendered). */
@@ -365,8 +367,8 @@ export class OfficeScene3D {
   private sidebarOpen = readSidebarOpen();
   /** Roster face icons (data URLs), keyed by everything that changes the drawing. */
   private faces = new Map<string, string>();
-  // DOM: tab bar (Agents / Rooms) inside the roster; room shortcut buttons indexed like ROOMS.
-  private tabs!: Record<RosterTab, { btn: HTMLButtonElement; pane: HTMLElement }>;
+  // DOM: tab bar (Agents / Rooms / Options) inside the roster; room shortcut buttons indexed like ROOMS.
+  private tabs!: Record<"agents" | "rooms", { btn: HTMLButtonElement; pane: HTMLElement }> & { options?: { btn: HTMLButtonElement; pane: HTMLElement } };
   private rosterTab = readRosterTab();
   private roomEntries: HTMLButtonElement[] = [];
   private activeRoom = -1;
@@ -481,10 +483,13 @@ export class OfficeScene3D {
   setWeather(w: Weather) { this.th.setWeather(w); }
   setScope(s: Scope) { this.th.setScope(s); }
   setClouds(on: boolean) { this.th.setClouds(on); }
+  setTrees(on: boolean) { this.th.setTrees(on); }
   setLowWalls(on: boolean) { this.th.setLow(on); }
   setWoodFloor(on: boolean) { this.th.setWood(on); }
   setVendors(on: boolean) { this.th.setVendors(on); }
   setAutoRotate(on: boolean) { this.controls.autoRotate = on && !this.reduce; }
+  /** Body of the "Options" tab (only with `optionsTab`); the caller renders the settings into it. */
+  get optionsPane(): HTMLElement | null { return this.tabs.options?.pane ?? null; }
   /** Back to the reference's home view (whole building). */
   resetCamera() {
     this.th.setMode("all"); this.opts.onPresetChange?.("all");
@@ -1259,7 +1264,8 @@ export class OfficeScene3D {
     const dl = el("dl");
     detail.append(h3, dl);
     root.id = "o3d-roster-" + Math.random().toString(36).slice(2, 8);
-    // Tab bar right under the header: "Agents" (roster + detail, unchanged) and "Rooms" (room shortcuts).
+    // Tab bar right under the header: "Agents" (roster + detail, unchanged), "Rooms" (room shortcuts) and, with
+    // `optionsTab`, "Options" (display settings rendered by the caller into this.optionsPane).
     const tablist = el("div", "roster-tabs"); tablist.setAttribute("role", "tablist"); tablist.setAttribute("aria-label", tr("office.roster.tabsAria"));
     const mkTab = (key: RosterTab, label: string) => {
       const btn = el("button", "roster-tab-btn", label), pane = el("div", "roster-tab-pane");
@@ -1272,6 +1278,8 @@ export class OfficeScene3D {
     };
     this.tabs = { agents: mkTab("agents", tr("office.roster.tabAgents")), rooms: mkTab("rooms", tr("office.roster.tabRooms")) };
     const order: RosterTab[] = ["agents", "rooms"];
+    if (this.opts.optionsTab) { this.tabs.options = mkTab("options", tr("office.roster.tabOptions")); order.push("options"); }
+    else if (this.rosterTab === "options") this.rosterTab = "agents"; // e.g. /live, which has no options tab
     tablist.addEventListener("keydown", (e) => {
       let k: RosterTab | null = null;
       const i = order.indexOf(this.rosterTab);
@@ -1282,11 +1290,12 @@ export class OfficeScene3D {
       if (!k) return;
       e.preventDefault();
       this.setRosterTab(k);
-      this.tabs[k].btn.focus();
+      this.tabs[k]?.btn.focus();
     });
     this.tabs.agents.pane.append(list, detail);
     this.tabs.rooms.pane.appendChild(this.buildRoomList(root.id));
     root.append(header, tablist, this.tabs.agents.pane, this.tabs.rooms.pane);
+    if (this.tabs.options) root.append(this.tabs.options.pane);
     this.applyRosterTab();
     const toggle = el("button", "ov o3d-toggle"); toggle.type = "button";
     toggle.setAttribute("aria-controls", root.id);
@@ -1394,7 +1403,8 @@ export class OfficeScene3D {
   // ================================================================== roster tabs + room shortcuts (DOM)
   private applyRosterTab() {
     (Object.keys(this.tabs) as RosterTab[]).forEach((k) => {
-      const on = k === this.rosterTab, { btn, pane } = this.tabs[k];
+      const tab = this.tabs[k]; if (!tab) return;
+      const on = k === this.rosterTab, { btn, pane } = tab;
       btn.setAttribute("aria-selected", String(on));
       btn.tabIndex = on ? 0 : -1;
       pane.hidden = !on;

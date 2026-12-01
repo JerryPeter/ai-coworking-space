@@ -5,8 +5,9 @@
 // - /api/agents/tools every 5 s → OpenCode engine state (working / standby / offline)
 // The scene owns its own roster + detail panel (right side); clicking a Hermes agent or Claude CLI
 // also opens the AgentDrawer via ?agent=<id>. OpenClaw agents have no drawer yet.
-import { House, Minus, Moon, Plus, RotateCw, SlidersHorizontal, Sun, Tag } from "lucide-react";
+import { House, Minus, Moon, Plus, RotateCw, Sun, Tag } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { endpoints, useApi } from "../api/client";
 import type { OfficeAgent, OfficeState, OpenClawAgent, ToolState } from "../api/types";
 import { ErrorPanel } from "../components/ui/States";
@@ -88,9 +89,8 @@ export default function Office() {
   const [tod, setTod] = useState<TimeOfDay>(readTod);
   const [visual, setVisualState] = useState<VisualPrefs>(readVisual);
   const [rotate, setRotate] = useState(false);
-  const [popOpen, setPopOpen] = useState(false);
-  const popRef = useRef<HTMLDivElement>(null);
-  const popBtn = useRef<HTMLButtonElement>(null);
+  /** Body of the scene panel's "Options" tab; the display settings are portalled into it. */
+  const [optPane, setOptPane] = useState<HTMLElement | null>(null);
   const ui = useRef({ tod, preset, visual });
   ui.current = { tod, preset, visual };
   const setPreset = (p: Preset) => { setPresetState(p); store(MODE_KEY, String(p)); };
@@ -109,18 +109,20 @@ export default function Office() {
         onFirstFrame: () => setReady(true),
         onPresetChange: (p) => { setPresetState(p); store(MODE_KEY, String(p)); },
         reducedMotion,
+        optionsTab: true,
       });
     } catch (e) {
       setSceneError((e as Error).message);
       return;
     }
     scene.current = s;
+    setOptPane(s.optionsPane);
     const v = ui.current.visual;
-    s.setStyle(v.style); s.setWeather(v.weather); s.setScope(v.scope); s.setClouds(v.clouds);
+    s.setStyle(v.style); s.setWeather(v.weather); s.setScope(v.scope); s.setClouds(v.clouds); s.setTrees(v.trees);
     s.setLowWalls(v.low); s.setWoodFloor(v.wood); s.setVendors(v.vendors); s.setLabels(v.labels);
     s.setTimeOfDay(ui.current.tod, { instant: true });
     if (ui.current.preset !== "all") s.preset(ui.current.preset, { instant: true });
-    return () => { s.dispose(); scene.current = null; setReady(false); };
+    return () => { setOptPane(null); s.dispose(); scene.current = null; setReady(false); };
   }, [sceneOk]);
 
   /** Update one visual setting: React state, localStorage and the live scene. */
@@ -129,21 +131,9 @@ export default function Office() {
     setVisualState(next); store(VISUAL_KEY, JSON.stringify(next));
     const s = scene.current; if (!s) return;
     if (k === "style") s.setStyle(next.style); else if (k === "weather") s.setWeather(next.weather); else if (k === "scope") s.setScope(next.scope);
-    else if (k === "clouds") s.setClouds(next.clouds); else if (k === "low") s.setLowWalls(next.low); else if (k === "wood") s.setWoodFloor(next.wood);
+    else if (k === "clouds") s.setClouds(next.clouds); else if (k === "trees") s.setTrees(next.trees); else if (k === "low") s.setLowWalls(next.low); else if (k === "wood") s.setWoodFloor(next.wood);
     else if (k === "vendors") s.setVendors(next.vendors); else if (k === "labels") s.setLabels(next.labels);
   };
-
-  // Close the visual-settings popup on any click outside it (reference behaviour) or on Escape.
-  useEffect(() => {
-    if (!popOpen) return;
-    const onDown = (e: PointerEvent) => {
-      const target = e.target as Node;
-      if (!popRef.current?.contains(target) && !popBtn.current?.contains(target)) setPopOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setPopOpen(false); };
-    document.addEventListener("pointerdown", onDown); document.addEventListener("keydown", onKey);
-    return () => { document.removeEventListener("pointerdown", onDown); document.removeEventListener("keydown", onKey); };
-  }, [popOpen]);
 
   const chooseTod = (next: TimeOfDay) => {
     if (next === tod) return;
@@ -261,8 +251,6 @@ export default function Office() {
           </div>
           <span className="ov-sep" aria-hidden="true" />
           <div className="segmented">
-            <button ref={popBtn} className="icon" aria-pressed={popOpen} aria-expanded={popOpen} aria-controls="th-visual-pop" aria-label={t("office.tb.visual")} title={t("office.tb.visual")}
-              onClick={() => setPopOpen(!popOpen)}><SlidersHorizontal size={16} /></button>
             <button className="icon" aria-pressed={visual.labels} aria-label={t("office.tb.labels")} title={t("office.tb.labelsTitle")}
               onClick={() => setVisual("labels", !visual.labels)}><Tag size={16} /></button>
             <button className="icon" aria-pressed={rotate} aria-label={t("office.tb.rotate")} title={t("office.tb.rotate")}
@@ -271,23 +259,32 @@ export default function Office() {
               onClick={() => scene.current?.resetCamera()}><House size={16} /></button>
           </div>
         </div>
-        {popOpen && (
-          <div ref={popRef} id="th-visual-pop" className="ov th-pop" role="dialog" aria-label={t("office.tb.visual")}>
-            <p className="th-pop-t">{t("office.pop.display")}</p>
-            <label className="th-chk"><input type="radio" name="th-scope" checked={visual.scope === "all"} onChange={() => setVisual("scope", "all")} /> {t("office.pop.allOrnaments")}</label>
-            <label className="th-chk"><input type="radio" name="th-scope" checked={visual.scope === "building"} onChange={() => setVisual("scope", "building")} /> {t("office.pop.buildingOnly")}</label>
-            <div className="th-pop-sep" />
-            <p className="th-pop-t">{t("office.pop.weather")}</p>
-            {([["clear", "office.pop.clear"], ["rain", "office.pop.rain"], ["snow", "office.pop.snow"]] as const).map(([w, l]) => (
-              <label key={w} className="th-chk"><input type="radio" name="th-weather" checked={visual.weather === w} onChange={() => setVisual("weather", w)} /> {t(l)}</label>
-            ))}
-            <div className="th-pop-sep" />
-            <p className="th-pop-t">{t("office.pop.other")}</p>
-            <label className="th-chk"><input type="checkbox" checked={visual.clouds} onChange={(e) => setVisual("clouds", e.target.checked)} /> {t("office.pop.clouds")}</label>
-            <label className="th-chk"><input type="checkbox" checked={visual.low} onChange={(e) => setVisual("low", e.target.checked)} /> {t("office.pop.lowWalls")}</label>
-            <label className="th-chk"><input type="checkbox" checked={visual.wood} onChange={(e) => setVisual("wood", e.target.checked)} /> {t("office.pop.wood")}</label>
-            <label className="th-chk"><input type="checkbox" checked={visual.vendors} onChange={(e) => setVisual("vendors", e.target.checked)} /> {t("office.pop.vendors")}</label>
-          </div>
+        {optPane && createPortal(
+          <div className="opt-list">
+            <fieldset className="opt-group">
+              <legend className="opt-title">{t("office.opt.display")}</legend>
+              <label className="opt-chk"><input type="radio" name="o3d-scope" checked={visual.scope === "all"} onChange={() => setVisual("scope", "all")} /> {t("office.opt.allOrnaments")}</label>
+              <label className="opt-chk"><input type="radio" name="o3d-scope" checked={visual.scope === "building"} onChange={() => setVisual("scope", "building")} /> {t("office.opt.buildingOnly")}</label>
+            </fieldset>
+            <fieldset className="opt-group">
+              <legend className="opt-title">{t("office.opt.weather")}</legend>
+              {([["clear", "office.opt.clear"], ["rain", "office.opt.rain"], ["snow", "office.opt.snow"]] as const).map(([w, l]) => (
+                <label key={w} className="opt-chk"><input type="radio" name="o3d-weather" checked={visual.weather === w} onChange={() => setVisual("weather", w)} /> {t(l)}</label>
+              ))}
+            </fieldset>
+            <fieldset className="opt-group">
+              <legend className="opt-title">{t("office.opt.environment")}</legend>
+              <label className="opt-chk"><input type="checkbox" checked={visual.clouds} onChange={(e) => setVisual("clouds", e.target.checked)} /> {t("office.opt.clouds")}</label>
+              <label className="opt-chk"><input type="checkbox" checked={visual.trees} onChange={(e) => setVisual("trees", e.target.checked)} /> {t("office.opt.trees")}</label>
+              <label className="opt-chk"><input type="checkbox" checked={visual.vendors} onChange={(e) => setVisual("vendors", e.target.checked)} /> {t("office.opt.vendors")}</label>
+            </fieldset>
+            <fieldset className="opt-group">
+              <legend className="opt-title">{t("office.opt.building")}</legend>
+              <label className="opt-chk"><input type="checkbox" checked={visual.low} onChange={(e) => setVisual("low", e.target.checked)} /> {t("office.opt.lowWalls")}</label>
+              <label className="opt-chk"><input type="checkbox" checked={visual.wood} onChange={(e) => setVisual("wood", e.target.checked)} /> {t("office.opt.wood")}</label>
+            </fieldset>
+          </div>,
+          optPane,
         )}
         <div className="ov ov-bl th-brand">
           <b>AGENT OFFICE</b>

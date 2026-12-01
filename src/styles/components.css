@@ -513,8 +513,8 @@ button.chip:hover { border-color: var(--border-strong); color: var(--text-primar
 }
 .office[data-style="2"] { --bar: rgba(255, 255, 255, .96); --bar-fg: #111827; --bar-dim: #5b6472; --bar-on: #1f6bff; --bar-ink: #111827; --sep: rgba(17, 24, 39, .12); --accent: #1f6bff; --agent-bg: #1f6bff; }
 .office[data-style="3"] { --bar: rgba(30, 31, 34, .94); --bar-fg: #f3ead9; --bar-dim: #a59d90; --bar-on: #e0405a; --bar-ink: #f3ead9; --sep: rgba(255, 255, 255, .12); --accent: #e0405a; --agent-bg: #141517; --agent-fg: #f3ead9; }
-.office .th-bar, .office .th-pop, .office .th-brand, .office .th-zoom button { background: var(--bar); color: var(--bar-fg); border: 0; border-radius: 12px; box-shadow: 0 6px 18px rgba(0, 0, 0, .25); backdrop-filter: none; -webkit-backdrop-filter: none; }
-.office[data-style="2"] .th-bar, .office[data-style="2"] .th-pop, .office[data-style="2"] .th-brand, .office[data-style="2"] .th-zoom button { border: 1px solid #e3e9f2; box-shadow: 0 8px 24px rgba(31, 60, 120, .12); }
+.office .th-bar, .office .th-brand, .office .th-zoom button { background: var(--bar); color: var(--bar-fg); border: 0; border-radius: 12px; box-shadow: 0 6px 18px rgba(0, 0, 0, .25); backdrop-filter: none; -webkit-backdrop-filter: none; }
+.office[data-style="2"] .th-bar, .office[data-style="2"] .th-brand, .office[data-style="2"] .th-zoom button { border: 1px solid #e3e9f2; box-shadow: 0 8px 24px rgba(31, 60, 120, .12); }
 .th-bar { padding: 4px; max-width: calc(100% - 360px); overflow-x: auto; scrollbar-width: none; flex-wrap: nowrap; }
 .th-bar::-webkit-scrollbar { display: none; }
 .office .th-bar .ov-sep { background: var(--sep); margin: 0 4px; }
@@ -526,18 +526,12 @@ button.chip:hover { border-color: var(--border-strong); color: var(--text-primar
 .office .th-bar .segmented button.icon[aria-pressed="true"] { color: #fff; }
 .office .th-bar .segmented button.tod-day[aria-pressed="true"] { color: #ffcf4a; }
 .office .th-bar .segmented button.tod-night[aria-pressed="true"] { color: #b9c6ff; }
-.office .th-bar button:focus-visible, .th-sel:focus-visible, .th-zoom button:focus-visible, .th-chk input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.office .th-bar button:focus-visible, .th-sel:focus-visible, .th-zoom button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .th-sel { appearance: none; -webkit-appearance: none; border: 1px solid var(--sep); background: transparent; color: var(--bar-fg); font: 600 13px/1 inherit; font-family: inherit;
   padding: 8px 28px 8px 11px; border-radius: 8px; cursor: pointer; margin-right: 2px; flex: none;
   background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
   background-position: calc(100% - 15px) 52%, calc(100% - 10px) 52%; background-size: 5px 5px, 5px 5px; background-repeat: no-repeat; }
 .th-sel option { color: #111827; background: #ffffff; }
-.th-pop { top: 64px; left: 16px; z-index: 7; min-width: 240px; padding: 10px 12px; font-size: 13px; }
-.th-pop-t { margin: 2px 0 6px; font-weight: 700; font-size: 12px; color: var(--bar-dim); }
-.th-chk { display: flex; align-items: center; gap: 9px; padding: 7px 4px; cursor: pointer; border-radius: 6px; }
-.th-chk:hover { background: rgba(127, 127, 127, .12); }
-.th-chk input { accent-color: var(--bar-on); width: 15px; height: 15px; margin: 0; }
-.th-pop-sep { height: 1px; background: var(--sep); margin: 6px 0; }
 .th-brand { padding: 10px 14px; display: flex; flex-direction: column; gap: 3px; max-width: min(320px, calc(100% - 100px)); }
 .th-brand b { font-weight: 800; font-size: 14px; letter-spacing: .02em; color: var(--bar-ink); }
 .th-brand span { font-size: 11.5px; color: var(--bar-dim); }
@@ -589,6 +583,14 @@ button.chip:hover { border-color: var(--border-strong); color: var(--text-primar
 .office .roster-tab-btn[aria-selected="true"] { background: var(--hover); }
 .office .room-section-label { color: var(--panel-dim); }
 .office .room-entry:hover, .office .room-entry[aria-current="true"] { background: var(--hover); }
+/* Display options inside the "Options" tab (rendered by views/Office.tsx into the scene's pane) */
+.opt-list { padding: 6px; display: flex; flex-direction: column; gap: 4px; }
+.opt-group { border: 0; margin: 0; padding: 0; min-width: 0; }
+.opt-title { padding: 0; margin: 8px 10px 4px; font-size: var(--text-xs, 11px); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--panel-dim, var(--text-secondary)); }
+.opt-chk { display: flex; align-items: center; gap: 9px; padding: 6px 10px; cursor: pointer; border-radius: var(--radius-md); font-size: var(--text-sm, 13px); }
+.opt-chk:hover { background: var(--hover, var(--bg-surface-hover)); }
+.opt-chk input { accent-color: var(--accent); width: 15px; height: 15px; margin: 0; flex: none; }
+.opt-chk input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (max-width: 780px) {
   .roster-tabs { margin: 6px 8px 0; }
 }
