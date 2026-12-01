@@ -32,6 +32,10 @@ export interface Island {
   cloudMat: THREE.MeshLambertMaterial;
   update(dt: number, t: number): void;
   setTheme(th: IslandTheme): void;
+  /** Show/hide every island cloud: the cloud sea + far bank (lowClouds) and the waterfall mist puffs. */
+  setClouds(on: boolean): void;
+  /** Show/hide the trees outside the office site: big trees (instanced) and the edge-tree ring. */
+  setTrees(on: boolean): void;
 }
 
 /** Island centre in XZ: rings shrink towards this point. */
@@ -885,8 +889,9 @@ export function createIsland(opts: IslandOpts): Island {
   // --- birds: 3 flocks x 5-7, one InstancedMesh of wings (2 instances per bird), hidden at night ---
   const wingGeo = new THREE.BufferGeometry();
   wingGeo.setAttribute("position", new THREE.Float32BufferAttribute([0, 0, -0.35, 0, 0, 0.3, 1.1, 0, 0.05, 0, 0, -0.35, 0.45, 0.06, -0.1, 0, 0, 0.3], 3));
-  wingGeo.setAttribute("color", new THREE.Float32BufferAttribute([1, 1, 1, 1, 1, 1, 0.79, 0.79, 0.76, 1, 1, 1, 0.9, 0.9, 0.88, 1, 1, 1], 3));
-  const birdMat = new THREE.MeshBasicMaterial({ color: "#f5f5f0", vertexColors: true, side: THREE.DoubleSide });
+  wingGeo.setAttribute("color", new THREE.Float32BufferAttribute([1, 1, 1, 1, 1, 1, 0.35, 0.35, 0.35, 1, 1, 1, 0.8, 0.8, 0.8, 1, 1, 1], 3));
+  // Dark silhouettes (near-black, wing tips darker) so the flocks read against the blue day sky.
+  const birdMat = new THREE.MeshBasicMaterial({ color: "#2a2a28", vertexColors: true, side: THREE.DoubleSide });
   const FLOCKS = [
     { n: 7, r: 46, y: 30, sp: 0.07, ph: 0 }, { n: 6, r: 60, y: 37, sp: -0.055, ph: 2.2 }, { n: 5, r: 34, y: 22, sp: 0.085, ph: 4.1 },
   ];
@@ -955,5 +960,7 @@ export function createIsland(opts: IslandOpts): Island {
     group, sky, lowClouds, outline, cloudMat,
     update,
     setTheme,
+    setClouds(on: boolean) { lowClouds.visible = on; mist.visible = on; },
+    setTrees(on: boolean) { for (const o of [trees, trunkIM, pineIM, roundIM]) o.visible = on; },
   };
 }

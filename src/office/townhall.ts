@@ -72,6 +72,8 @@ export interface TownHall {
   setWeather(w: Weather): void;
   setScope(s: Scope): void;
   setClouds(on: boolean): void;
+  /** Trees on the island outside the office site (the site's own trees and plants always stay). */
+  setTrees(on: boolean): void;
   setLow(on: boolean): void;
   setWood(on: boolean): void;
   setVendors(on: boolean): void;
@@ -99,8 +101,8 @@ export function createTownHall(scene: THREE.Scene, shadowSize = 4096): TownHall 
   const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
 
   /* ====== Scene / lights ====== */
-  scene.background = new THREE.Color("#bfe6f6");
-  scene.fog = new THREE.Fog("#bfe6f6", 110, 230);
+  scene.background = new THREE.Color("#4f9fe0");
+  scene.fog = new THREE.Fog("#4f9fe0", 110, 230);
   const hemi = new THREE.HemisphereLight("#ffffff", "#8fae7a", 0.62 * PI); scene.add(hemi);
   const sun = new THREE.DirectionalLight("#fff4e2", 0.85 * PI);
   sun.position.set(26, 46, 30); sun.castShadow = true;
@@ -1548,7 +1550,7 @@ export function createTownHall(scene: THREE.Scene, shadowSize = 4096): TownHall 
     cornerLamps.forEach((l) => (l.intensity = (n ? LAMP.nightI : LAMP.dayI) * PI));
     ringMats.forEach((m) => (m.emissiveIntensity = n ? 0.9 : 0.12)); letterMats.forEach((m) => (m.emissiveIntensity = n ? 0.9 : 0.25));
     clouds.forEach((c) => (c.visible = showClouds)); // night: clouds stay, darker material (island.setTheme)
-    if (island) island.lowClouds.visible = showClouds;
+    island?.setClouds(showClouds);
   }
 
   /* ====== Styles ====== */
@@ -1574,11 +1576,11 @@ export function createTownHall(scene: THREE.Scene, shadowSize = 4096): TownHall 
     "7d838b": "d9cdb9", "8b6040": "e9dcc6", a7774f: "efe4d2", b8bcc1: "ece4d6", c4c8cc: "ece4d6",
   };
   Object.keys(S3).forEach((k) => { const a = tint("#" + k, 0.18).slice(1), b = tint("#" + S3[k], 0.18).slice(1); if (!S3[a]) S3[a] = b; });
-  let showClouds = true, envScope: Scope = "all";
+  let showClouds = true, showTrees = true, envScope: Scope = "all";
   function updateEnv() {
     site.visible = envScope === "all"; voidFloor.visible = envScope !== "all";
     (voidFloor.material as THREE.MeshLambertMaterial).color.set(styleNo === 3 ? "#26282b" : styleNo === 2 ? "#dde5f0" : "#cfd5db");
-    clouds.forEach((c) => (c.visible = showClouds)); if (island) island.lowClouds.visible = showClouds;
+    clouds.forEach((c) => (c.visible = showClouds)); island?.setClouds(showClouds); island?.setTrees(showTrees);
   }
   function applyStyle(n: StyleNo) {
     styleNo = n; const two = n === 2, three = n === 3; const grid = (GRID2 = GRID2 || gridCanvas(64));
@@ -1615,6 +1617,7 @@ export function createTownHall(scene: THREE.Scene, shadowSize = 4096): TownHall 
     setMode, setNight, applyStyle, setWeather, setWood,
     setScope(s: Scope) { envScope = s; updateEnv(); },
     setClouds(on: boolean) { showClouds = on; updateEnv(); },
+    setTrees(on: boolean) { showTrees = on; updateEnv(); },
     setLow(on: boolean) { lowWalls = on; applyLow(); },
     setVendors(on: boolean) {
       if (!vendGroup) return;

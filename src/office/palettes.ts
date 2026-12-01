@@ -21,19 +21,21 @@ export function readMode(): FloorPref {
   } catch { return "all"; }
 }
 
-// Town Hall visual settings (style + the reference's visual-settings popup), persisted as one JSON blob.
+// Town Hall visual settings (style + the roster panel's "Options" tab), persisted as one JSON blob.
 export interface VisualPrefs {
   style: 1 | 2 | 3;
   weather: "clear" | "rain" | "snow";
   scope: "all" | "building";
   clouds: boolean;
+  /** Island trees outside the office site. */
+  trees: boolean;
   low: boolean;
   wood: boolean;
   vendors: boolean;
   labels: boolean;
 }
 export const VISUAL_KEY = "mc.office.visual";
-export const VISUAL_DEFAULTS: VisualPrefs = { style: 1, weather: "clear", scope: "all", clouds: true, low: false, wood: false, vendors: true, labels: true };
+export const VISUAL_DEFAULTS: VisualPrefs = { style: 1, weather: "clear", scope: "all", clouds: true, trees: true, low: false, wood: false, vendors: true, labels: true };
 export function readVisual(): VisualPrefs {
   try {
     const v = JSON.parse(localStorage.getItem(VISUAL_KEY) || "{}") as Partial<VisualPrefs>;
@@ -48,7 +50,7 @@ export function readVisual(): VisualPrefs {
 // Floating island sky: [top, horizon, bottom] per style and day/night. Fog colour = horizon.
 export type SkyTriple = readonly [string, string, string];
 export const SKY: Record<1 | 2 | 3, { day: SkyTriple; night: SkyTriple }> = {
-  1: { day: ["#4a90d9", "#bfe6f6", "#eaf7ff"], night: ["#060a1a", "#0f1828", "#1c2b45"] },
+  1: { day: ["#1e5fb4", "#4f9fe0", "#7fc0ec"], night: ["#060a1a", "#0f1828", "#1c2b45"] },
   2: { day: ["#b9d3f2", "#eef3fa", "#f5f9ff"], night: ["#060a1a", "#0f1828", "#1c2b45"] },
   3: { day: ["#1d1f22", "#2b2d30", "#232527"], night: ["#0d0e10", "#18191b", "#232527"] },
 };
