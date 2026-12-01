@@ -1,6 +1,6 @@
 """Smoke/shape tests for api/sources/usage.py (reads live state.db files read-only).
 
-Run: .venv/bin/python tests/test_usage.py   (needs .env present, as config fails fast)
+Run: .venv/bin/python tests/test_usage.py   (no .env needed: tests/_dummy_token.py sets a dummy token)
 """
 import json
 import sys
@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import _dummy_token  # noqa: E402,F401  (dummy CONTROL_CENTER_API_TOKEN before api.config loads)
 
 from api.sources.usage import get_limits, get_usage_summary, opencode_model  # noqa: E402
 

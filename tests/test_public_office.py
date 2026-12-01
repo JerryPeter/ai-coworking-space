@@ -3,20 +3,23 @@
 Drives the real FastAPI app through a minimal in-process ASGI call (no httpx/TestClient needed). All data
 sources are replaced with fakes and the roster comes from a temp file: no ~/.hermes or ~/.openclaw data is read.
 
-Run: .venv/bin/python tests/test_public_office.py   (needs .env present, as config fails fast)
+Run: .venv/bin/python tests/test_public_office.py   (no .env needed: tests/_dummy_token.py sets a dummy token)
 """
 import asyncio
 import json
 import sys
 import tempfile
+import time
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import _dummy_token  # noqa: E402,F401  (dummy CONTROL_CENTER_API_TOKEN before api.config loads)
 
 from api import config  # noqa: E402
 from api.main import app  # noqa: E402
 from api.routers import public_office as router  # noqa: E402
-from api.sources import claude_tool, opencode, openclaw, team  # noqa: E402
+from api.sources import claude_tool, engines, opencode, openclaw, team  # noqa: E402
 from api.sources import public_office as po  # noqa: E402
 
 failed = 0
@@ -158,6 +161,16 @@ with tempfile.TemporaryDirectory() as d:
     check("enabled: engine values carry no path or pid",
           [v for e in data["engines"] for v in e.values() if isinstance(v, str) and ("/" in v or "pid" in v)], [])
     check("enabled: engine status coarse", all(e["status"] in po.STATUSES for e in data["engines"]), True)
+    check("enabled: no engine version in the public feed (S-2)",
+          [e for e in data["engines"] if "version" in e] + (["version"] if "version" in po.ENGINE_KEYS else []), [])
+    # R-5: building the public feed never runs an engine (no probe in the request path, no background warm-up)
+    probes: list = []
+    rec = lambda *a, **k: probes.append(a) or "9.9.9"  # noqa: E731
+    with patch.object(engines, "version_of", rec), patch.object(engines, "run_version", rec):
+        po.clear_cache()
+        call("GET", "/api/public/office")
+        time.sleep(0.3)
+    check("public feed: never probes an engine (R-5)", probes, [])
     check("enabled: Cache-Control", hd.get("cache-control"), "public, max-age=5")
     check("enabled: ids stable across requests", [a["id"] for a in json.loads(call("GET", "/api/public/office")[2])["agents"]], ids)
 

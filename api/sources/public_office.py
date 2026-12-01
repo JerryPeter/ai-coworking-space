@@ -4,8 +4,9 @@ Served WITHOUT auth, so the payload is built as a brand-new dict from an explici
 copied wholesale from the authenticated feeds. Per agent only:
   id (opaque HMAC, not the profile name), kind, displayName, shortName, role, color, desk, seat, figure, status
 plus the coarse state of the two tool orbs, the configured CLI engines (opaque id, name, builtin, status,
-color, glyph, shape, version) and generated_at. Never: tasks, sessions, memory, models, tokens,
-paths, pids, cmdlines, reasons, timestamps of activity.
+color, glyph, shape) and generated_at. Never: tasks, sessions, memory, models, tokens,
+paths, pids, cmdlines, reasons, timestamps of activity, engine versions (fingerprinting; they stay on the
+authenticated GET /api/engines). Building this feed never executes an engine (no version probe).
 
 Who appears:
   - Hermes profiles that are listed in the agents roster (profiles not in the roster are left out, so no
@@ -29,7 +30,7 @@ from api.sources.office import office_state
 CACHE_TTL = 5.0
 STATUSES = ("working", "idle", "offline")
 AGENT_KEYS = ("id", "kind", "displayName", "shortName", "role", "color", "desk", "seat", "figure", "status")
-ENGINE_KEYS = ("id", "name", "builtin", "status", "color", "glyph", "shape", "version")
+ENGINE_KEYS = ("id", "name", "builtin", "status", "color", "glyph", "shape")
 TOP_KEYS = ("locale", "agents", "tools", "engines", "generated_at")
 
 # OpenClaw team: fixed desks 5..8 and colors, same as the dashboard's 3D office (src/views/Office.tsx).
@@ -89,8 +90,8 @@ def build_public_office(settings: dict | None = None) -> dict:
     pub_engines = [{
         "id": public_id("engine", e["id"]), "name": e["name"][:40], "builtin": e["builtin"],
         "status": e["status"] if e["status"] in STATUSES else "offline",
-        "color": e["color"]["dark"], "glyph": e["glyph"], "shape": e["shape"], "version": e["version"],
-    } for e in engines.detect(roster["cli_engines"], probe=False)]   # cached versions only, never a probe
+        "color": e["color"]["dark"], "glyph": e["glyph"], "shape": e["shape"],
+    } for e in engines.detect(roster["cli_engines"], probe=False)]   # no version, never runs an engine
     return {
         "locale": roster["locale"],
         "agents": agents,

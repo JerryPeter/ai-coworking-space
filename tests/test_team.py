@@ -1,6 +1,6 @@
 """Tests for api/sources/team.py (agent roster config) - temp files only, the real config/ is never touched.
 
-Run: .venv/bin/python tests/test_team.py   (needs .env present, as config fails fast)
+Run: .venv/bin/python tests/test_team.py   (no .env needed: tests/_dummy_token.py sets a dummy token)
 """
 import json
 import sys
@@ -8,6 +8,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import _dummy_token  # noqa: E402,F401  (dummy CONTROL_CENTER_API_TOKEN before api.config loads)
 
 from api import config  # noqa: E402
 from api.sources import team  # noqa: E402

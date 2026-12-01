@@ -1,8 +1,8 @@
 // Pure derivations from API responses. Nothing here invents data: every number is computed from
 // fields the API returned, and "unknown" stays null so the UI can say "Not Available".
-import type { CronJob, CronRun, OfficeState, Session, SessionsResponse, ToolState } from "../api/types";
+import type { CliEngine, CronJob, CronRun, EngineDetailCode, OfficeState, Session, SessionsResponse, ToolState } from "../api/types";
 import type { BadgeStatus } from "../components/ui/StatusBadge";
-import { t } from "../i18n";
+import { t, type TKey } from "../i18n";
 import { identity } from "../theme/agents";
 import { startOfDay, toDate } from "./time";
 
@@ -61,6 +61,19 @@ export function toolBadge(s: ToolState | undefined | null): BadgeStatus {
   if (s === "working") return "running";
   if (s === "idle") return "not_running";
   return "unknown";
+}
+
+/** Localized one-line scan detail of a CLI engine (GET /api/engines `detail_code` + process_count).
+ *  The API's English `detail` is only a fallback for an unknown code (newer backend). */
+const ENGINE_DETAIL: Record<EngineDetailCode, TKey> = {
+  not_installed: "views.engine.detail.notInstalled", proc_unreadable: "views.engine.detail.procUnreadable",
+  claude_working: "views.engine.detail.claudeWorking", claude_idle: "views.engine.detail.claudeIdle",
+  opencode_working: "views.engine.detail.opencodeWorking", opencode_standby: "views.engine.detail.opencodeStandby",
+  opencode_idle: "views.engine.detail.opencodeIdle", working: "views.engine.detail.working", idle: "views.engine.detail.idle",
+};
+export function engineDetail(e: Pick<CliEngine, "detail" | "detail_code" | "process_count">): string {
+  const key = e.detail_code ? ENGINE_DETAIL[e.detail_code] : undefined;
+  return key ? t(key, { n: e.process_count }) : e.detail ?? "";
 }
 
 // ---------- sessions ----------

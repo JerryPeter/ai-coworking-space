@@ -2,7 +2,7 @@
 import { ChevronRight, Clock, Moon } from "lucide-react";
 import { endpoints, useApi } from "../../api/client";
 import type { CliEngine, EngineStatus, OpenClawAgent, Tool } from "../../api/types";
-import { officeBadge, toolBadge } from "../../lib/derive";
+import { engineDetail, officeBadge, toolBadge } from "../../lib/derive";
 import { navigate, setParams, useRoute } from "../../lib/router";
 import type { TeamMember } from "../../lib/team";
 import { CLAUDE, CLAUDE_ID } from "../../theme/agents";
@@ -99,7 +99,8 @@ export function ToolCard({ tool, loading, now, version, engine }: { tool: Tool |
         <Stat v={null} l={t("views.invokedBy")} title={t("views.card.invokedByTitle")} />
       </div>
       <div className="agent-foot">
-        <span className="truncate" title={tool?.detail ?? undefined}>{tool?.detail ?? t("views.card.noRuns")}</span>
+        {/* With the engines feed: the same localized scan detail as every other engine card. */}
+        <span className="truncate" title={(engine ? engineDetail(engine) : tool?.detail) || undefined}>{(engine ? engineDetail(engine) : tool?.detail) || t("views.card.noRuns")}</span>
         <ChevronRight size={16} className="chev" />
       </div>
     </div>
@@ -222,7 +223,7 @@ export function engineBadge(s: EngineStatus): { status: BadgeStatus } {
 const ENGINE_LABEL: Record<EngineStatus, TKey> = {
   working: "office.status.working", idle: "office.status.idle", offline: "office.status.offline", unknown: "views.status.unknown",
 };
-const engineTitle = (e: CliEngine) => (e.status === "offline" ? t("views.engine.notInstalled") : e.detail ?? undefined);
+const engineTitle = (e: CliEngine) => (e.status === "offline" ? t("views.engine.notInstalled") : engineDetail(e) || undefined);
 /** Command name only (never the absolute path, which leaks the host layout). */
 const commandOf = (e: CliEngine) => e.bin_path?.split("/").pop() || e.id;
 
@@ -276,7 +277,7 @@ export function EngineCard({ e }: { e: CliEngine }) {
         <Stat v={label} l={t("views.engine.status")} />
       </div>
       <div className="agent-foot">
-        <span className="truncate" title={e.detail ?? undefined}>{e.detail ?? "—"}</span>
+        <span className="truncate" title={engineDetail(e) || undefined}>{engineDetail(e) || "—"}</span>
       </div>
     </div>
   );

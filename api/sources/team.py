@@ -38,7 +38,10 @@ ENGINE_MAX = 12                 # cli_engines entries kept (3D office has room f
 ENGINE_BUILTINS = ("claude", "opencode")   # engines with a dedicated scanner + existing 3D orb
 ENGINE_SHAPES = ("ico", "dodeca", "tetra", "octa", "box", "torus")  # src/office/OfficeScene3D.ts ENGINE_GEOS
 # The only arguments an engine may ever be run with (version probe). Anything else is rejected.
-ENGINE_VERSION_ARGS = ("--version", "-version", "-v", "-V", "version")
+# Only the long flag: "-v" means verbose on some CLIs, "-V"/"-version" are not universal either, and a bare
+# positional word ("version") is a subcommand on some CLIs but a *prompt* on coding agents (`<agent> version`
+# could start a model session with network calls and token spend).
+ENGINE_VERSION_ARGS = ("--version",)
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 _HEX = re.compile(r"^#[0-9A-Fa-f]{6}$")
@@ -254,7 +257,7 @@ def _cli_engines(raw, palette: list, warnings: list) -> list[dict]:
         if builtin:
             builtins.add(builtin)
         vargs = e.get("version_args", ["--version"])
-        if not (isinstance(vargs, list) and 1 <= len(vargs) <= 2 and all(a in ENGINE_VERSION_ARGS for a in vargs)):
+        if not (isinstance(vargs, list) and len(vargs) == 1 and all(a in ENGINE_VERSION_ARGS for a in vargs)):
             warnings.append(f"cli_engines[{i}] ({eid}): version_args may only use {list(ENGINE_VERSION_ARGS)}, "
                             "using [\"--version\"]")
             vargs = ["--version"]

@@ -28,6 +28,10 @@ export interface ToolsResponse { tools: Tool[]; source: string }
 // CLI engines (config `cli_engines`). `builtin` engines keep their legacy scanner/scene id.
 export type EngineStatus = "working" | "idle" | "offline" | "unknown";
 export type EngineShape = "ico" | "dodeca" | "tetra" | "octa" | "box" | "torus";
+/** Machine-readable scan detail (api/sources/engines.py `_scan`); the UI localizes it (lib/derive engineDetail). */
+export type EngineDetailCode =
+  | "not_installed" | "proc_unreadable" | "claude_working" | "claude_idle"
+  | "opencode_working" | "opencode_standby" | "opencode_idle" | "working" | "idle";
 export interface CliEngine {
   id: string;
   name: string;
@@ -36,7 +40,10 @@ export interface CliEngine {
   installed: boolean;
   version: string | null;
   status: EngineStatus;
+  /** English, for API readers; the UI shows engineDetail() instead. */
   detail: string | null;
+  /** Absent on older backends. */
+  detail_code?: EngineDetailCode;
   process_count: number;
   pids: number[];
   bin_path: string | null;

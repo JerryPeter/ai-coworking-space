@@ -1,11 +1,12 @@
 """Rule tests for api/sources/office.py::_agent_state (pure function; no Hermes data touched).
 
-Run: .venv/bin/python tests/test_office_rules.py   (needs .env present, as config fails fast)
+Run: .venv/bin/python tests/test_office_rules.py   (no .env needed: tests/_dummy_token.py sets a dummy token)
 """
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import _dummy_token  # noqa: E402,F401  (dummy CONTROL_CENTER_API_TOKEN before api.config loads)
 
 from api.sources.office import _agent_state  # noqa: E402
 

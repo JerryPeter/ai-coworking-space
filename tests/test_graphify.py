@@ -4,7 +4,7 @@ graphify-out/ fixtures are synthetic (small, schema-accurate subset of the real 
 GRAPH_REPORT.md format) so these tests never touch the real repo's graphify-out/ and never run
 the graphify CLI for real — subprocess.Popen is mocked throughout.
 
-Run: .venv/bin/python tests/test_graphify.py   (needs .env present, as config fails fast)
+Run: .venv/bin/python tests/test_graphify.py   (no .env needed: tests/_dummy_token.py sets a dummy token)
 """
 import json
 import re
@@ -15,6 +15,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import _dummy_token  # noqa: E402,F401  (dummy CONTROL_CENTER_API_TOKEN before api.config loads)
 
 failed = 0
 checks = 0

@@ -4,7 +4,7 @@ Everything is DUMMY: a temp queue with a fake draft, a temp TOTP secret, a temp 
 (a tiny shell script that only records its argv and exits with a chosen code). The real mail CLI is never
 called and no email is sent. Drives the real FastAPI app through an in-process ASGI call.
 
-Run: .venv/bin/python tests/test_outbox.py   (needs .env present, as config fails fast)
+Run: .venv/bin/python tests/test_outbox.py   (no .env needed: tests/_dummy_token.py sets a dummy token)
 """
 import asyncio
 import base64
@@ -34,6 +34,7 @@ for k in ("MISSION_CONTROL_V2_OUTBOX", "MISSION_CONTROL_V2_OUTBOX_CLI", "MISSION
     os.environ.pop(k, None)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import _dummy_token  # noqa: E402,F401  (dummy CONTROL_CENTER_API_TOKEN before api.config loads)
 
 from api import config  # noqa: E402
 from api.main import app  # noqa: E402

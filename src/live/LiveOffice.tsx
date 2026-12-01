@@ -40,7 +40,6 @@ interface PublicEngine {
   color: string;
   glyph: string;
   shape: string;
-  version: string | null;
 }
 const extraEngines = (d: PublicOffice | null) => (d?.engines ?? []).filter((e) => e.builtin === null);
 
@@ -155,7 +154,7 @@ export default function LiveOffice() {
     ids.push(CLAUDE_AGENT_ID, OPENCODE_AGENT_ID);
     for (const e of extraEngines(data)) {
       const sid = `${ENGINE_PREFIX}${e.id}`;
-      s.setEngineState(sid, e.status === "working" || e.status === "idle" ? e.status : "offline", e.name, "", { color: e.color, glyph: e.glyph, shape: e.shape, version: e.version });
+      s.setEngineState(sid, e.status === "working" || e.status === "idle" ? e.status : "offline", e.name, "", { color: e.color, glyph: e.glyph, shape: e.shape, version: null }); // the public feed carries no version
       ids.push(sid);
     }
     s.retainAgents(ids);

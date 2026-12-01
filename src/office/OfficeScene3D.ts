@@ -174,6 +174,8 @@ const ENGINE_SLOTS: [number, number][] = [
 ];
 /** Idle/standby emissive of config-driven engine orbs (OpenCode keeps its darker 0.15). */
 const ENGINE_IDLE_EM = 0.4;
+/** Gap (world units) between the top of a config engine orb and the bottom of its name tag. */
+const ENGINE_TAG_GAP = 0.2;
 /** deskIdx of engine orbs = ENGINE_DESK0 + slot: never a real desk, keeps roster order stable. */
 const ENGINE_DESK0 = 100;
 /** "#RRGGBB" → "rgba(r,g,b,a)" for canvas gradients. */
@@ -919,7 +921,10 @@ export class OfficeScene3D {
     const ring = new THREE.Mesh(this.geo("ring", () => new THREE.RingGeometry(0.5, 0.64, 28)),
       new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, transparent: true, opacity: 0.95, depthTest: false }));
     ring.rotation.x = -Math.PI / 2; ring.position.y = 0.04; ring.visible = false; ring.renderOrder = 5; g.add(ring);
-    const tag = this.makeTag(g, ORB_Y + ORB_R + 0.45 + 0.7), stub = new THREE.Sprite(); stub.visible = false; g.add(stub);
+    // Name tag right above the orb. OpenCode keeps its +0.7 stagger (its neighbour Claude's tag sits at
+    // ORB_Y+ORB_R+0.45, 1.62u away); config engines sit just above their own orb so the tag reads as theirs.
+    const tagY = eng ? ORB_Y + ORB_R + ENGINE_TAG_GAP : ORB_Y + ORB_R + 0.45 + 0.7;
+    const tag = this.makeTag(g, tagY), stub = new THREE.Sprite(); stub.visible = false; g.add(stub);
     const a: Agent3D = {
       data: d, group: g, body, lightMat: new THREE.MeshBasicMaterial(), shirt: new THREE.MeshLambertMaterial(),
       legL: new THREE.Group(), legR: new THREE.Group(), armL: new THREE.Group(), armR: new THREE.Group(),

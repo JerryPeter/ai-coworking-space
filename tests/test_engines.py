@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import _dummy_token  # noqa: E402,F401  (dummy CONTROL_CENTER_API_TOKEN before api.config loads)
 
 from api.sources import engines, team  # noqa: E402
 
@@ -48,9 +49,13 @@ cfg = team._cli_engines([
     {"id": "cc", "bin": "claude", "builtin": "claude"},
     {"id": "cc2", "bin": "claude", "builtin": "claude"},
     {"id": "sh", "bin": "sh", "shape": "blob", "color": "red"},
+    {"id": "verbose", "bin": "v1", "version_args": ["-v"]},
+    {"id": "subcmd", "bin": "v2", "version_args": ["version"]},
+    {"id": "twice", "bin": "v3", "version_args": ["--version", "--version"]},
 ], pal, warn)
 ids = [e["id"] for e in cfg]
-check("config: valid ids kept, invalid/duplicate/no-bin dropped", ids, ["alpha", "evil", "cc", "cc2", "sh"])
+check("config: valid ids kept, invalid/duplicate/no-bin dropped", ids,
+      ["alpha", "evil", "cc", "cc2", "sh", "verbose", "subcmd", "twice"])
 check("config: single hex color -> dark+light", cfg[0]["color"], {"dark": "#AABBCC", "light": "#AABBCC"})
 check("config: shape kept", cfg[0]["shape"], "dodeca")
 check("config: default version_args", cfg[0]["version_args"], ["--version"])
@@ -58,6 +63,51 @@ check("config: default process_match = bin basename", cfg[0]["process_match"], [
 check("config: non-allowlisted version_args replaced", cfg[1]["version_args"], ["--version"])
 check("config: builtin kept once", [cfg[2]["builtin"], cfg[3]["builtin"]], ["claude", None])
 check("config: bad shape -> ico", cfg[4]["shape"], "ico")
+# R-3: only "--version" is allowed ("-v" = verbose on some CLIs, "version" = a prompt on coding agents)
+check("config: version arg allowlist is --version only", team.ENGINE_VERSION_ARGS, ("--version",))
+check("config: -v / version / repeated flag rejected -> [--version]",
+      [cfg[k]["version_args"] for k in (5, 6, 7)], [["--version"]] * 3)
+
+# ---------------------------------------------------------------- S-1: probe environment allowlist
+SENTINELS = {
+    "CONTROL_CENTER_API_TOKEN": "SENTINEL-token-1", "MISSION_CONTROL_V2_API_TOKEN": "SENTINEL-legacy-2",
+    "MISSION_CONTROL_V2_AGENTS_CONFIG": "/SENTINEL/cfg-3", "OPENAI_API_KEY": "SENTINEL-key-4",
+    "AWS_SECRET_ACCESS_KEY": "SENTINEL-secret-5", "GITHUB_TOKEN": "SENTINEL-gh-6", "DB_PASSWORD": "SENTINEL-pw-7",
+    "CONTROL_CENTER_TOTP_SECRET": "SENTINEL-totp-8", "SOME_RANDOM_VAR": "SENTINEL-other-9",
+}
+src_env = {"PATH": "/usr/bin:/bin", "HOME": "/home/u", "LANG": "C.UTF-8", "TMPDIR": "/tmp/x", **SENTINELS}
+penv = engines.probe_env(src_env)
+check("env: only allowlisted keys", set(penv) <= engines.PROBE_ENV_KEYS, True)
+check("env: no token/key/secret/MISSION_CONTROL/CONTROL_CENTER key",
+      [k for k in penv if any(s in k.upper() for s in ("TOKEN", "KEY", "SECRET", "PASSWORD",
+                                                         "MISSION_CONTROL", "CONTROL_CENTER"))], [])
+check("env: no sentinel value", [v for v in penv.values() if "SENTINEL" in v], [])
+check("env: fixed values", (penv["TERM"], penv["NO_COLOR"], penv["CI"]), ("dumb", "1", "1"))
+check("env: HOME/LANG/TMPDIR passed, LC_ALL absent when unset",
+      (penv.get("HOME"), penv.get("LANG"), penv.get("TMPDIR"), "LC_ALL" in penv), ("/home/u", "C.UTF-8", "/tmp/x", False))
+check("env: PATH keeps ours + user install dirs",
+      (penv["PATH"].split(os.pathsep)[:2], os.path.expanduser("~/.local/bin") in penv["PATH"].split(os.pathsep),
+       os.path.expanduser("~/.npm-global/bin") in penv["PATH"].split(os.pathsep)),
+      (["/usr/bin", "/bin"], True, True))
+
+# The env the runner really hands to Popen (sentinels set in os.environ, Popen captured, nothing executed)
+seen_env: dict = {}
+
+
+class _FakePopen:
+    def __init__(self, argv, **kw):
+        seen_env.update(kw.get("env") or {"<inherited>": "1"})
+        self.pid = 0
+
+    def communicate(self, timeout=None):
+        return b"fake 1.0.0\n", b""
+
+
+with patch.dict(os.environ, SENTINELS), patch.object(engines.subprocess, "Popen", _FakePopen):
+    engines.run_version("/nonexistent/fake", ["--version"])
+check("runner env: explicit env passed (never inherited)", "<inherited>" in seen_env, False)
+check("runner env: keys subset of allowlist", sorted(set(seen_env) - engines.PROBE_ENV_KEYS), [])
+check("runner env: no sentinel name or value", [k for k, v in seen_env.items() if k in SENTINELS or "SENTINEL" in v], [])
 check("config: bad color -> fallback palette", cfg[4]["color"], pal[0])
 check("config: glyph from name initials", cfg[4]["glyph"], "S")
 check("config: warnings reported", len(warn) >= 6, True)
@@ -101,6 +151,9 @@ with tempfile.TemporaryDirectory() as d:
     stub_bin(bindir, "fastcli", 'echo "fastcli version 3.4.5"')
     stub_bin(bindir, "slowcli", "sleep 30; echo 9.9.9")
     stub_bin(bindir, "argcli", 'echo "args:$*"; echo 1.0.0')
+    # S-1 end to end (security review probe): a real child process reports what it can see of our environment
+    stub_bin(bindir, "envcli", 'if [ -n "$CONTROL_CENTER_API_TOKEN$OPENAI_API_KEY$MISSION_CONTROL_V2_AGENTS_CONFIG" ]; '
+                               'then echo "leak 9.9.9"; else echo "clean 1.0.0"; fi')
     (bindir / "noexec").write_text("x")
     proc = d / "proc"
     proc.mkdir()
@@ -142,11 +195,20 @@ with tempfile.TemporaryDirectory() as d:
     check("detect: builtin opencode standby -> idle", (res["opencode"]["status"], res["opencode"]["pids"]),
           ("idle", [300]))
     check("detect: record keys", set(res["fast"]), {"id", "name", "kind", "builtin", "installed", "version", "status",
-                                                     "detail", "process_count", "pids", "bin_path", "color",
-                                                     "glyph", "shape"})
+                                                     "detail", "detail_code", "process_count", "pids", "bin_path",
+                                                     "color", "glyph", "shape"})
+    check("detect: detail_code per state",
+          [res[k]["detail_code"] for k in ("fast", "slow", "missing", "claude", "opencode")],
+          ["working", "idle", "not_installed", "claude_working", "opencode_standby"])
+    # S-1 regression: the real child process must not see the token or other service variables
+    engines.clear_cache()
+    with patch.dict(os.environ, SENTINELS):
+        check("env e2e: child process sees no token/.env variable",
+              engines.run_version(str(bindir / "envcli"), ["--version"]), "1.0.0")
     # unreadable /proc
     res2 = engines.detect(confs[:1], proc_root=d / "no-proc", path_env=str(bindir))
-    check("detect: unreadable /proc -> unknown", res2[0]["status"], "unknown")
+    check("detect: unreadable /proc -> unknown", (res2[0]["status"], res2[0]["detail_code"]),
+          ("unknown", "proc_unreadable"))
 
     # version cache: second call does not run the binary again; mtime change re-probes
     calls = []
@@ -168,16 +230,19 @@ with tempfile.TemporaryDirectory() as d:
     engines.version_of(fp, ["--version"], now=6.0, runner=lambda p, a: fails.append(1))
     check("cache: failed probe is cached too", len(fails), 1)
 
-    # probe=False (public feed): never runs anything in the request path
+    # probe=False (public feed, R-5): never runs anything, not even in a background thread, and carries no version
     engines.clear_cache()
     ran = []
     slow_runner = lambda p, a: ran.append(p) or "7.7.7"  # noqa: E731
     with patch.object(engines, "EXTRA_DIRS", ()):
+        engines.version_of(str(bindir / "fastcli"), ["--version"], runner=slow_runner)  # warm cache (auth path)
+        ran.clear()
         r0 = engines.detect(confs[:1], proc_root=proc, path_env=str(bindir), runner=slow_runner, probe=False)
-        check("public path: cold cache -> version None, no blocking probe", r0[0]["version"], None)
-        time.sleep(0.5)  # background warm-up
+        time.sleep(0.5)  # a background warm-up would have run by now
         r1 = engines.detect(confs[:1], proc_root=proc, path_env=str(bindir), runner=slow_runner, probe=False)
-    check("public path: background warm-up fills the cache", (r1[0]["version"], len(ran)), ("7.7.7", 1))
+    check("public path: no version even with a warm cache", (r0[0]["version"], r1[0]["version"]), (None, None))
+    check("public path: no probe, no background warm-up", ran, [])
+    check("public path: status still scanned", r0[0]["status"], "working")
 
     # npm alias symlinks: realpath of the invoked script = realpath of bin (no generic basename needed)
     real_dir = d / "lib"

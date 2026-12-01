@@ -13,7 +13,7 @@ import { endpoints, useApi } from "../api/client";
 import type { CliEngine, EngineStatus, OfficeAgent, OfficeState, OpenClawAgent, ToolState } from "../api/types";
 import { ErrorPanel } from "../components/ui/States";
 import { StatusBadge } from "../components/ui/StatusBadge";
-import { officeBadge, toolBadge } from "../lib/derive";
+import { engineDetail, officeBadge, toolBadge } from "../lib/derive";
 import { setParams, useRoute } from "../lib/router";
 import { relative, useNow } from "../lib/time";
 import { CLAUDE_AGENT_ID, ENGINE_PREFIX, OPENCODE_AGENT_ID, OfficeScene3D, STATUS, webglAvailable, type AgentStatus, type OpenCodeState, type Preset } from "../office/OfficeScene3D";
@@ -87,7 +87,7 @@ export default function Office() {
   // No OpenCode process (tools feed: offline) but the binary is installed (engines feed): show it as standby/idle,
   // the same "installed, not running" meaning every other CLI engine uses.
   const opcEngine = engines.data?.engines.find((e) => e.builtin === "opencode");
-  const opc = opcRaw.state === "offline" && opcEngine?.installed ? { state: "standby" as OpenCodeState, detail: opcEngine.detail ?? "" } : opcRaw;
+  const opc = opcRaw.state === "offline" && opcEngine?.installed ? { state: "standby" as OpenCodeState, detail: engineDetail(opcEngine) } : opcRaw;
   const { params } = useRoute();
   const now = useNow(5_000);
   const host = useRef<HTMLDivElement>(null);
@@ -178,7 +178,7 @@ export default function Office() {
     } else ids.push(...s.agentIds().filter((id) => !id.startsWith("openclaw:") && !id.startsWith(ENGINE_PREFIX)));
     if (engData) {
       extraEngines(engData.engines).forEach((e) => {
-        s.setEngineState(engineId(e.id), e.status, e.name, e.detail ?? "", { color: e.color.dark, glyph: e.glyph, shape: e.shape, version: e.version });
+        s.setEngineState(engineId(e.id), e.status, e.name, engineDetail(e), { color: e.color.dark, glyph: e.glyph, shape: e.shape, version: e.version });
         ids.push(engineId(e.id));
       });
     } else ids.push(...s.agentIds().filter((id) => id.startsWith(ENGINE_PREFIX))); // keep orbs until engines load
@@ -222,7 +222,7 @@ export default function Office() {
       }] : []),
       ...extraEngines(engData?.engines).map((e) => ({
         key: engineId(e.id), name: e.name + (e.version ? ` v${e.version}` : ""), zone: t(ZONE[ENGINE_STATUS[e.status]]),
-        badge: <span className="xs">{t(STATUS[ENGINE_STATUS[e.status]].labelKey)}</span>, reason: e.detail || "–",
+        badge: <span className="xs">{t(STATUS[ENGINE_STATUS[e.status]].labelKey)}</span>, reason: engineDetail(e) || "–",
       })),
       ...(ocData?.agents ?? []).map((a) => {
         const st = openclawStatus(a, now);
