@@ -65,14 +65,15 @@ const COL = {
 function cliffGeometry(outline: THREE.Vector2[], seed: number, scale = 1, depth = 1): THREE.BufferGeometry {
   const r = seeded(seed);
   const pts = densify(outline);
-  const rings: [number, number, number][] = [[0, 1.005, 0], [-1.2, 0.99, 0.008], [-6, 0.9, 0.07], [-16, 0.72, 0.1], [-27, 0.45, 0.08]];
+  // Rings [y, scale, jitter]: near-vertical upper cliff (visible from the overview camera), then a long taper to the tip.
+  const rings: [number, number, number][] = [[0, 1.005, 0], [-1.2, 0.995, 0.004], [-6, 0.965, 0.025], [-16, 0.87, 0.05], [-27, 0.64, 0.08]];
   const bandCol = [COL.lip, COL.soil, COL.rock, COL.rockD];
   const ringPts = rings.map(([y, s, j]) => pts.map((p) => {
     const jj = j ? (0.4 + r() * 0.6) * j * (r() < 0.5 ? -1 : 1) : 0;
-    const k = Math.min(s * (1 + jj), 0.985 + (y === 0 ? 0.02 : 0));
+    const k = Math.min(s * (1 + jj), y === 0 ? 1.005 : 0.995);
     return new THREE.Vector3(CX + (p.x - CX) * k, y * depth, CZ + (p.y - CZ) * k);
   }));
-  const tip = new THREE.Vector3(CX + (r() - 0.5) * 6, -38 * depth, CZ + (r() - 0.5) * 6);
+  const tip = new THREE.Vector3(CX + (r() - 0.5) * 6, -50 * depth, CZ + (r() - 0.5) * 6);
   const pos: number[] = [], col: number[] = [];
   const tri = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, ca: THREE.Color, cb: THREE.Color, cc: THREE.Color) => {
     pos.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
@@ -246,13 +247,21 @@ export function createIsland(opts: IslandOpts): Island {
     cliffParts.push(c); satTops.push(t);
   });
   const cliffMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
+  // Cliff walls get no sun (the sun is high); a small vertex-colour self-lift keeps the rock bands readable
+  // instead of near-black. Lowered at night by setTheme.
+  const lift = { value: 0.55 };
+  cliffMat.onBeforeCompile = (sh) => {
+    sh.uniforms.cliffLift = lift;
+    sh.fragmentShader = "uniform float cliffLift;\n" + sh.fragmentShader.replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\n\ttotalEmissiveRadiance += vColor.rgb * cliffLift;");
+  };
+  const propMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
   const cliff = new THREE.Mesh(mergeGeometries(cliffParts), cliffMat); cliff.name = "islandCliff"; group.add(cliff);
   const satTop = new THREE.Mesh(mergeGeometries(satTops), grassMat); satTop.name = "islandSatTops"; satTop.receiveShadow = true; group.add(satTop);
 
-  // --- edge fence + edge trees (one merged mesh each, vertex-coloured, share the cliff material) ---
+  // --- edge fence + edge trees (one merged mesh each, vertex-coloured, one shared material) ---
   const wf = waterfallSpots(outline);
-  const fence = new THREE.Mesh(fenceGeometry(outline, wf.map((w) => w.p)), cliffMat); fence.name = "islandFence"; group.add(fence);
-  const trees = new THREE.Mesh(edgeTreesGeometry(outline, wf.map((w) => w.p), 5150), cliffMat); trees.name = "islandEdgeTrees"; group.add(trees);
+  const fence = new THREE.Mesh(fenceGeometry(outline, wf.map((w) => w.p)), propMat); fence.name = "islandFence"; group.add(fence);
+  const trees = new THREE.Mesh(edgeTreesGeometry(outline, wf.map((w) => w.p), 5150), propMat); trees.name = "islandEdgeTrees"; group.add(trees);
 
   // --- waterfalls (1 mesh, UV-scrolled strip texture) ---
   const waterTex = waterTexture();
@@ -302,6 +311,8 @@ export function createIsland(opts: IslandOpts): Island {
     const [near, far] = SKY_FOG[th.style === 3 ? "style3" : th.night ? "night" : "day"];
     if (scene.fog instanceof THREE.Fog) { scene.fog.color.copy(hz); scene.fog.near = near; scene.fog.far = far; }
     stars.visible = th.night && th.weather === "clear";
+    lift.value = th.night ? 0.12 : th.style === 3 ? 0.35 : 0.55;
+    (water.material as THREE.MeshBasicMaterial).color.set(th.night ? "#4d6680" : "#ffffff"); // unlit material: dim by hand at night
     cloudMat.color.set(th.night ? "#4a5570" : "#ffffff");
     birds.forEach((k) => (k.b.visible = !th.night));
   }
