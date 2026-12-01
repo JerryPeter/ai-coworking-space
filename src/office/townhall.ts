@@ -14,6 +14,7 @@
 import * as THREE from "three";
 import { CSS2DObject } from "three/examples/jsm/renderers/CSS2DRenderer.js";
 import { t as tr, type TKey } from "../i18n";
+import { createIsland, type Island } from "./island";
 
 export type FloorMode = 1 | 2 | 3 | 4 | "all" | "x";
 export type Weather = "clear" | "rain" | "snow";
@@ -1228,9 +1229,11 @@ export function createTownHall(scene: THREE.Scene, shadowSize = 4096): TownHall 
   const vehicles: { p: THREE.Group; dir: number; speed: number; wheels: THREE.Mesh[]; r: number }[] = [];
   const ROAD_X0 = wx(-1500), ROAD_X1 = wx(3500);
   const clouds: THREE.Group[] = []; const streetLights: THREE.PointLight[] = [];
+  let island: Island | null = null;
   function buildSite(g: THREE.Group) {
     CUR = 0;
-    const gr = new THREE.Mesh(new THREE.PlaneGeometry(220, 220), mat(C.grass)); gr.rotation.x = -Math.PI / 2; gr.position.y = -0.01; gr.receiveShadow = true; g.add(gr);
+    // Floating island: grass top + faceted cliff live in the site group, the sky dome in the scene.
+    island = createIsland({ scene, grassMat: mat(C.grass) }); g.add(island.group); scene.add(island.sky);
     // ===== sports area =====
     patch(g, 445, -1250, 1808, 303, "#3f6f58", { y: 0, th: 0.04 });
     const L = (x1: number, y1: number, x2: number, y2: number, w = 0.06) => { const a = wx(x1), b = wx(x2), c = wz(y1), d = wz(y2); bx(g, Math.max(Math.abs(b - a), w), 0.01, Math.max(Math.abs(d - c), w), "#ffffff", (a + b) / 2, 0.075, (c + d) / 2, false); };
@@ -1525,13 +1528,10 @@ export function createTownHall(scene: THREE.Scene, shadowSize = 4096): TownHall 
   }
 
   /* ====== Day / night ====== */
-  const bgCol = new THREE.Color("#bfe6f6");
   function setNight(n: boolean) {
     nightOn = n; glowSprites.forEach((sp) => (sp.visible = n));
-    const cc = new THREE.Color(styleNo === 3 ? (n ? "#18191b" : "#2b2d30") : n ? "#0f1828" : styleNo === 2 ? "#eef3fa" : "#bfe6f6");
-    if (weather === "rain") cc.lerp(new THREE.Color(n ? "#151a20" : "#8e99a6"), 0.55);
-    if (weather === "snow") cc.lerp(new THREE.Color(n ? "#2a3240" : "#dfe6ee"), 0.5);
-    bgCol.copy(cc); (scene.background as THREE.Color).copy(cc); (scene.fog as THREE.Fog).color.copy(cc);
+    // Sky dome gradient, background fallback, fog colour/range (horizon colour, weather-tinted).
+    island?.setTheme({ night: n, style: styleNo, weather });
     let hi = n ? 0.38 : 0.62, si = n ? 0.22 : 0.85;
     hemi.color.set(n ? "#8ea4d8" : "#ffffff"); hemi.groundColor.set(n ? "#253040" : styleNo === 2 ? "#dfe6ef" : "#8fae7a");
     sun.color.set(n ? "#9fb7ff" : "#fff4e2");
@@ -1624,7 +1624,7 @@ export function createTownHall(scene: THREE.Scene, shadowSize = 4096): TownHall 
     },
     update(dt: number, t: number, target: THREE.Vector3) {
       for (const n of [1, 2, 3, 4] as const) { const g = floors[n]; g.position.y += (yTarget[n] - g.position.y) * Math.min(1, dt * 6); }
-      updateWeather(dt, t, target);
+      updateWeather(dt, t, target); island?.update(dt, t);
       for (const w of walkers) {
         w.p.position.x += w.dir * w.speed * dt; if (w.p.position.x > 34) w.p.position.x = -19.6; if (w.p.position.x < -19.6) w.p.position.x = 34;
         w.ph += dt * w.speed * 5.4; const swg = Math.sin(w.ph);

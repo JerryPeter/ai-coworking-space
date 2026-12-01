@@ -44,3 +44,13 @@ export function readVisual(): VisualPrefs {
     return out;
   } catch { return { ...VISUAL_DEFAULTS }; }
 }
+
+// Floating island sky: [top, horizon, bottom] per style and day/night. Fog colour = horizon.
+export type SkyTriple = readonly [string, string, string];
+export const SKY: Record<1 | 2 | 3, { day: SkyTriple; night: SkyTriple }> = {
+  1: { day: ["#4a90d9", "#bfe6f6", "#eaf7ff"], night: ["#060a1a", "#0f1828", "#1c2b45"] },
+  2: { day: ["#b9d3f2", "#eef3fa", "#f5f9ff"], night: ["#060a1a", "#0f1828", "#1c2b45"] },
+  3: { day: ["#1d1f22", "#2b2d30", "#232527"], night: ["#0d0e10", "#18191b", "#232527"] },
+};
+/** Fog [near, far] for the island view (camera may orbit out to 230 m). */
+export const SKY_FOG: Record<"day" | "night" | "style3", readonly [number, number]> = { day: [140, 420], night: [120, 380], style3: [110, 340] };
