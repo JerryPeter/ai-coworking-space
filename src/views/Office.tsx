@@ -3,19 +3,20 @@
 // - /api/office/state every 5 s → Hermes agents + Claude Code CLI
 // - /api/openclaw/agents every 15 s → OpenClaw team (chief / researcher / writer / reviewer)
 // - /api/agents/tools every 5 s → OpenCode engine state (working / standby / offline)
+// - /api/engines every 15 s → config-driven CLI engines (non-builtin) as coloured orbs
 // The scene owns its own roster + detail panel (right side); clicking a Hermes agent or Claude CLI
 // also opens the AgentDrawer via ?agent=<id>. OpenClaw agents have no drawer yet.
 import { House, Minus, Moon, Plus, RotateCw, Sun, Tag } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { endpoints, useApi } from "../api/client";
-import type { OfficeAgent, OfficeState, OpenClawAgent, ToolState } from "../api/types";
+import type { CliEngine, EngineStatus, OfficeAgent, OfficeState, OpenClawAgent, ToolState } from "../api/types";
 import { ErrorPanel } from "../components/ui/States";
 import { StatusBadge } from "../components/ui/StatusBadge";
 import { officeBadge, toolBadge } from "../lib/derive";
 import { setParams, useRoute } from "../lib/router";
 import { relative, useNow } from "../lib/time";
-import { CLAUDE_AGENT_ID, OPENCODE_AGENT_ID, OfficeScene3D, STATUS, webglAvailable, type AgentStatus, type OpenCodeState, type Preset } from "../office/OfficeScene3D";
+import { CLAUDE_AGENT_ID, ENGINE_PREFIX, OPENCODE_AGENT_ID, OfficeScene3D, STATUS, webglAvailable, type AgentStatus, type OpenCodeState, type Preset } from "../office/OfficeScene3D";
 import { MODE_KEY, readMode, readTod, readVisual, store, TOD_KEY, VISUAL_KEY, type TimeOfDay, type VisualPrefs } from "../office/palettes";
 import { identity, rosterIndex } from "../theme/agents";
 import { t, type TKey } from "../i18n";
@@ -72,11 +73,16 @@ function openCodeTool(tools: { name: string; state: string; detail: string | nul
 }
 const hermesTask = (a: OfficeAgent) => a.current_task?.title || a.last_activity || null;
 const known = (v: string) => (v === "Not Available" ? null : v);
+const engineId = (id: string) => `${ENGINE_PREFIX}${id}`;
+const ENGINE_STATUS: Record<EngineStatus, AgentStatus> = { working: "working", idle: "idle", offline: "offline", unknown: "error" };
+/** Config-driven engines only; builtin ones (Claude, OpenCode) keep their legacy orbs. */
+const extraEngines = (list: CliEngine[] | undefined) => (list ?? []).filter((e) => e.builtin === null);
 
 export default function Office() {
   const office = useApi(endpoints.office, 5_000);
   const oc = useApi(endpoints.openclaw, 15_000);
   const tools = useApi(endpoints.tools, 5_000);
+  const engines = useApi(endpoints.engines, 15_000);
   const opc = openCodeTool(tools.data?.tools);
   const { params } = useRoute();
   const now = useNow(5_000);
@@ -104,8 +110,8 @@ export default function Office() {
     let s: OfficeScene3D;
     try {
       s = new OfficeScene3D(host.current, {
-        // OpenClaw agents have no drawer yet; the in-scene detail panel still shows them.
-        onSelect: (id) => { if (!id.startsWith("openclaw:")) setParams({ agent: id, tab: null }); },
+        // OpenClaw agents and CLI engines have no drawer yet; the in-scene detail panel still shows them.
+        onSelect: (id) => { if (!id.startsWith("openclaw:") && !id.startsWith(ENGINE_PREFIX)) setParams({ agent: id, tab: null }); },
         onFirstFrame: () => setReady(true),
         onPresetChange: (p) => { setPresetState(p); store(MODE_KEY, String(p)); },
         reducedMotion,
@@ -145,6 +151,7 @@ export default function Office() {
   // Push real API state into the scene (re-runs on `ready`, so a fresh scene gets it at once).
   const data = office.data;
   const ocData = oc.data;
+  const engData = engines.data;
   useEffect(() => {
     const s = scene.current;
     if (!s) return;
@@ -164,7 +171,13 @@ export default function Office() {
       ids.push(CLAUDE_AGENT_ID);
       s.setOpenCodeState(opc.state, opc.detail);
       ids.push(OPENCODE_AGENT_ID);
-    } else ids.push(...s.agentIds().filter((id) => !id.startsWith("openclaw:")));
+    } else ids.push(...s.agentIds().filter((id) => !id.startsWith("openclaw:") && !id.startsWith(ENGINE_PREFIX)));
+    if (engData) {
+      extraEngines(engData.engines).forEach((e) => {
+        s.setEngineState(engineId(e.id), e.status, e.name, e.detail ?? "", { color: e.color.dark, glyph: e.glyph, shape: e.shape, version: e.version });
+        ids.push(engineId(e.id));
+      });
+    } else ids.push(...s.agentIds().filter((id) => id.startsWith(ENGINE_PREFIX))); // keep orbs until engines load
     if (ocData) {
       const ocRank = (n: string) => { const i = OPENCLAW_ORDER.indexOf(n); return i < 0 ? 99 : i; };
       [...ocData.agents].sort((a, b) => ocRank(a.name) - ocRank(b.name)).forEach((a, i) => {
@@ -180,7 +193,7 @@ export default function Office() {
       });
     } else ids.push(...s.agentIds().filter((id) => id.startsWith("openclaw:")));
     s.retainAgents(ids);
-  }, [data, ocData, ready, now, opc.state, opc.detail]);
+  }, [data, ocData, engData, ready, now, opc.state, opc.detail]);
 
   // ?focus=<id> (from "Open in 3D Office"): fly to the character once the scene is up.
   useEffect(() => {
@@ -203,6 +216,10 @@ export default function Office() {
         key: OPENCODE_AGENT_ID, name: "OpenCode", zone: t("office.zone.opencode"),
         badge: <span className="xs">{t(OPC_LABEL[opc.state])}</span>, reason: opc.detail || "–",
       }] : []),
+      ...extraEngines(engData?.engines).map((e) => ({
+        key: engineId(e.id), name: e.name + (e.version ? ` v${e.version}` : ""), zone: t(ZONE[ENGINE_STATUS[e.status]]),
+        badge: <span className="xs">{t(STATUS[ENGINE_STATUS[e.status]].labelKey)}</span>, reason: e.detail || "–",
+      })),
       ...(ocData?.agents ?? []).map((a) => {
         const st = openclawStatus(a, now);
         return { key: ocId(a.name), name: `${a.display_name} (OpenClaw)`, zone: t(ZONE[st]), badge: <span className="xs">{t(STATUS[st].labelKey)}</span>, reason: a.error ?? "–" };
