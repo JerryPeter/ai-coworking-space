@@ -7,8 +7,8 @@ import * as THREE from "three";
 type Mode = "off" | "in" | "on" | "out" | "load";
 
 const GLASS_Y = 1.82, FIT_Y = 1.695;
-const HALO = { day: { op: 0.35, size: 0.55, tint: 0xffe6b0 }, night: { op: 0.5, size: 0.62, tint: 0xffffff } };
-const BURST_SIZE = 0.6, BOB_W = (2 * Math.PI) / 2.2, PULSE_W = (2 * Math.PI) / 1.8;
+const HALO = { day: { op: 0.45, size: 0.55, tint: 0xffe6b0 }, night: { op: 0.6, size: 0.62, tint: 0xffffff } };
+const BURST_SIZE = 1.2, BOB_W = (2 * Math.PI) / 2.2, PULSE_W = (2 * Math.PI) / 1.8;
 
 let shared: {
   glassGeo: THREE.SphereGeometry; fitGeo: THREE.CylinderGeometry;
@@ -27,17 +27,18 @@ function getShared() {
   if (shared) return shared;
   const haloTex = canvasTex(64, (g, h) => {
     const gr = g.createRadialGradient(h, h, 0, h, h, h);
-    gr.addColorStop(0, "rgba(255,196,77,0.55)"); gr.addColorStop(0.5, "rgba(255,179,0,0.22)"); gr.addColorStop(1, "rgba(255,179,0,0)");
+    gr.addColorStop(0, "rgba(255,226,140,1)"); gr.addColorStop(0.22, "rgba(255,200,80,0.7)");
+    gr.addColorStop(0.55, "rgba(255,179,0,0.22)"); gr.addColorStop(1, "rgba(255,179,0,0)");
     g.fillStyle = gr; g.fillRect(0, 0, 2 * h, 2 * h);
   });
   const burstTex = canvasTex(128, (g, h) => {
     const core = g.createRadialGradient(h, h, 0, h, h, h * 0.35);
     core.addColorStop(0, "rgba(255,240,190,0.9)"); core.addColorStop(1, "rgba(255,214,107,0)");
     g.fillStyle = core; g.fillRect(0, 0, 2 * h, 2 * h);
-    g.translate(h, h); g.lineCap = "round"; g.lineWidth = h * 0.09; g.filter = "blur(2px)";
+    g.translate(h, h); g.lineCap = "round"; g.lineWidth = h * 0.13;
     for (let i = 0; i < 8; i++) {
       const a = (i / 8) * Math.PI * 2, ray = g.createLinearGradient(0, 0, Math.cos(a) * h, Math.sin(a) * h);
-      ray.addColorStop(0.3, "rgba(255,214,107,0.8)"); ray.addColorStop(1, "rgba(255,214,107,0)");
+      ray.addColorStop(0.3, "rgba(255,224,120,1)"); ray.addColorStop(1, "rgba(255,214,107,0)");
       g.strokeStyle = ray; g.beginPath();
       g.moveTo(Math.cos(a) * h * 0.4, Math.sin(a) * h * 0.4); g.lineTo(Math.cos(a) * h * 0.92, Math.sin(a) * h * 0.92); g.stroke();
     }
@@ -70,7 +71,7 @@ const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
 const outCubic = (k: number) => 1 - Math.pow(1 - k, 3);
 const outQuad = (k: number) => 1 - (1 - k) * (1 - k);
 const inQuad = (k: number) => k * k;
-const outBack = (k: number) => { const s = 1.70158; return 1 + (s + 1) * Math.pow(k - 1, 3) + s * Math.pow(k - 1, 2); };
+const outBack = (k: number, s = 1.70158) => 1 + (s + 1) * Math.pow(k - 1, 3) + s * Math.pow(k - 1, 2);
 
 export class Bulb {
   readonly root = new THREE.Group();
@@ -126,11 +127,12 @@ export class Bulb {
       s = lerp(this.s0, 1, outBack(k)); op = lerp(this.o0, base.op, k); hs = lerp(this.hs0, 1, k);
       if (k >= 1) this.mode = "on";
     } else if (this.mode === "in") {
-      s = t < 0.35 ? 1.2 * outBack(t / 0.35) : lerp(1.2, 1, outQuad(clamp01((t - 0.35) / 0.15)));
+      // easeOutBack with s = 2.6 peaks at exactly 1.2 (~0.26 s) and settles at 1 by 0.5 s
+      s = outBack(clamp01(t / 0.5), 2.6);
       lit = !(t < 0.12 || (t >= 0.18 && t < 0.25) || (t >= 0.32 && t < 0.4));
       if (t < 0.4) {
         const k = clamp01((t - 0.05) / 0.35); burst = true; map = sh.burstTex;
-        op = t < 0.05 ? 0 : lerp(0.85, 0, k); hs = lerp(0.3, 1.5, k); rot = 25 * (Math.PI / 180) * k;
+        op = t < 0.05 ? 0 : lerp(1, 0, k * k); hs = lerp(0.3, 1.5, k); rot = 25 * (Math.PI / 180) * k;
       } else { const k = outCubic(clamp01((t - 0.4) / 0.2)); hs = k; op = base.op * k; }
       if (t >= 0.6) this.mode = "on";
     } else if (this.mode === "load") {
@@ -153,7 +155,9 @@ export class Bulb {
     this.lamp.scale.setScalar(Math.max(1e-3, s)); this.root.position.y = y;
     this.glass.material = lit ? sh.litMat : sh.dimMat;
     if (this.sm.map !== map) this.sm.map = map;
-    this.sm.opacity = clamp01(op); this.sm.rotation = rot; this.sm.color.setHex(burst ? 0xffffff : base.tint);
+    // Far cameras: the halo grows (camK, up to 4.5x) and gets more opaque so it still reads as a light.
+    const far = clamp01((camK - 1) / 3.5);
+    this.sm.opacity = clamp01(op * (1 + 1.5 * far)); this.sm.rotation = rot; this.sm.color.setHex(burst ? 0xffffff : base.tint);
     this.sprite.scale.setScalar(Math.max(1e-3, hs * (burst ? BURST_SIZE : base.size) * camK));
   }
 

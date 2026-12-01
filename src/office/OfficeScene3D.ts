@@ -1148,7 +1148,7 @@ export class OfficeScene3D {
     const arm = p === "type" || p === "game" ? -1.15 : p === "read" ? -0.9 : p === "lean" ? -0.75 : 0;
     a.armL.rotation.x = a.armR.rotation.x = arm;
     a.book.visible = p === "read"; a.zzz.visible = p === "lie";
-    if (p === "lie") { a.tag.obj.position.set(0, 0.95, -0.7); a.zzz.position.set(0.25, 0.75, -1.25); } else a.tag.obj.position.set(0, sit ? 1.75 : 2.0, 0);
+    if (p === "lie") { a.tag.obj.position.set(0, 0.95, -0.7); a.zzz.position.set(0.25, 0.75, -1.25); } else a.tag.obj.position.set(0, sit ? 2.1 : 2.25, 0); // above the working bulb (glass top ~1.95)
   }
   private deskGlow(a: Agent3D) {
     const m = this.th.deskScreens[a.deskIdx]; if (!m) return;
@@ -1570,8 +1570,8 @@ export class OfficeScene3D {
     }
     this.controls.update();
     this.clampView();
-    // Halo-only size boost so a lit bulb stays readable from the overview camera.
-    this.camK = 1 + THREE.MathUtils.clamp((this.camera.position.distanceTo(this.controls.target) - 20) / 50, 0, 1) * 0.8;
+    // Halo-only size boost so a lit bulb stays readable from the overview camera (home view is ~175 m away).
+    this.camK = 1 + THREE.MathUtils.clamp((this.camera.position.distanceTo(this.controls.target) - 20) / 150, 0, 1) * 3.5;
     for (const a of this.agents) { if (a.orb) this.stepOrb(a, dt, t); else if (a.terminal) this.stepTerminal(a, dt, t); else this.stepAgent(a, dt, t); }
     this.detailClock += dt;
     if (this.detailClock > 1) { this.detailClock = 0; if (this.selected) this.renderDetail(); }
