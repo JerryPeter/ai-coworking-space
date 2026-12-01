@@ -66,14 +66,15 @@ function cliffGeometry(outline: THREE.Vector2[], seed: number, scale = 1, depth 
   const r = seeded(seed);
   const pts = densify(outline);
   // Rings [y, scale, jitter]: near-vertical upper cliff (visible from the overview camera), then a long taper to the tip.
-  const rings: [number, number, number][] = [[0, 1.005, 0], [-1.2, 0.995, 0.004], [-6, 0.965, 0.025], [-16, 0.87, 0.05], [-27, 0.64, 0.08]];
+  // The island is ~116 x 136 m, so the cone has to be deep (tip ~ -88 m) to read as an inverted cone like the references.
+  const rings: [number, number, number][] = [[0, 1.005, 0], [-1.2, 0.995, 0.004], [-9, 0.955, 0.03], [-26, 0.8, 0.06], [-48, 0.52, 0.09]];
   const bandCol = [COL.lip, COL.soil, COL.rock, COL.rockD];
   const ringPts = rings.map(([y, s, j]) => pts.map((p) => {
     const jj = j ? (0.4 + r() * 0.6) * j * (r() < 0.5 ? -1 : 1) : 0;
     const k = Math.min(s * (1 + jj), y === 0 ? 1.005 : 0.995);
     return new THREE.Vector3(CX + (p.x - CX) * k, y * depth, CZ + (p.y - CZ) * k);
   }));
-  const tip = new THREE.Vector3(CX + (r() - 0.5) * 6, -50 * depth, CZ + (r() - 0.5) * 6);
+  const tip = new THREE.Vector3(CX + (r() - 0.5) * 6, -88 * depth, CZ + (r() - 0.5) * 6);
   const pos: number[] = [], col: number[] = [];
   const tri = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, ca: THREE.Color, cb: THREE.Color, cc: THREE.Color) => {
     pos.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
@@ -122,8 +123,8 @@ function edgeAt(o: THREE.Vector2[], axis: "x" | "z", c: number, side: 1 | -1): T
 /** Waterfall sources on the actual edge: west (z = -20) and south (x = -22). Outward unit normal in n. */
 export function waterfallSpots(o: THREE.Vector2[]) {
   return [
-    { p: edgeAt(o, "z", -20, -1), n: new THREE.Vector2(-1, 0), w: 4, h: 30 },
-    { p: edgeAt(o, "x", -22, 1), n: new THREE.Vector2(0, 1), w: 3.5, h: 26 },
+    { p: edgeAt(o, "z", -20, -1), n: new THREE.Vector2(-1, 0), w: 4, h: 48 },
+    { p: edgeAt(o, "x", -22, 1), n: new THREE.Vector2(0, 1), w: 3.5, h: 42 },
   ];
 }
 
@@ -193,13 +194,17 @@ function waterTexture(): THREE.CanvasTexture {
 function waterfallGeometry(spots: ReturnType<typeof waterfallSpots>): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   const shade = (g: THREE.BufferGeometry, y0: number, y1: number) => {
-    const p = g.attributes.position, arr = new Float32Array(p.count * 3), a = new THREE.Color("#d8f3ff"), b = new THREE.Color("#8fd3ee"), c = new THREE.Color();
-    for (let i = 0; i < p.count; i++) { c.copy(a).lerp(b, THREE.MathUtils.clamp((y0 - p.getY(i)) / (y0 - y1), 0, 1)); arr.set([c.r, c.g, c.b], i * 3); }
-    g.setAttribute("color", new THREE.BufferAttribute(arr, 3)); return g;
+    // RGBA: colour fades top -> bottom and alpha fades out over the lower 45% (falls dissolve into mist, no hard cut).
+    const p = g.attributes.position, arr = new Float32Array(p.count * 4), a = new THREE.Color("#d8f3ff"), b = new THREE.Color("#8fd3ee"), c = new THREE.Color();
+    for (let i = 0; i < p.count; i++) {
+      const k = THREE.MathUtils.clamp((y0 - p.getY(i)) / (y0 - y1), 0, 1); c.copy(a).lerp(b, k);
+      arr.set([c.r, c.g, c.b, THREE.MathUtils.clamp((1 - k) / 0.45, 0, 1)], i * 4);
+    }
+    g.setAttribute("color", new THREE.BufferAttribute(arr, 4)); return g;
   };
   for (const s of spots) {
     const ang = Math.atan2(s.n.x, s.n.y), out = s.p.clone().addScaledVector(s.n, 0.3);
-    parts.push(shade(new THREE.PlaneGeometry(s.w, s.h).translate(0, -s.h / 2 + 0.05, 0).rotateY(ang).translate(out.x, 0, out.y), 0, -s.h));
+    parts.push(shade(new THREE.PlaneGeometry(s.w, s.h, 1, 6).translate(0, -s.h / 2 + 0.05, 0).rotateY(ang).translate(out.x, 0, out.y), 0, -s.h));
     const src = s.p.clone().addScaledVector(s.n, -1.4); // 3 m stream on the grass running to the edge
     parts.push(shade(new THREE.PlaneGeometry(s.w * 0.7, 3.2).rotateX(-Math.PI / 2).rotateY(ang).translate(src.x, 0.05, src.y), 0.1, -10));
   }
