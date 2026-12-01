@@ -151,6 +151,13 @@ with tempfile.TemporaryDirectory() as d:
                          "/home", ".hermes", "session", "model", "task", "reason", "pid", "token")
              if s in text]
     check("enabled: no sensitive strings / profile names in body", leaks, [])
+    check("enabled: every engine has exactly the allowlisted keys",
+          [sorted(e) for e in data["engines"]], [sorted(po.ENGINE_KEYS)] * len(data["engines"]))
+    check("enabled: engines from config (example roster: 4)", len(data["engines"]), 4)
+    check("enabled: engine ids opaque", all(e["id"].startswith("a-") for e in data["engines"]), True)
+    check("enabled: engine values carry no path or pid",
+          [v for e in data["engines"] for v in e.values() if isinstance(v, str) and ("/" in v or "pid" in v)], [])
+    check("enabled: engine status coarse", all(e["status"] in po.STATUSES for e in data["engines"]), True)
     check("enabled: Cache-Control", hd.get("cache-control"), "public, max-age=5")
     check("enabled: ids stable across requests", [a["id"] for a in json.loads(call("GET", "/api/public/office")[2])["agents"]], ids)
 

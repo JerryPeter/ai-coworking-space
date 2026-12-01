@@ -33,7 +33,12 @@ TOOL_IDS = ("claude_cli",)      # non-profile ids a Workflow node may reference
 DEFAULT_PALETTE = [{"dark": "#94A3B8", "light": "#475569"}]
 LOCALES = ("en", "id")          # UI languages (src/i18n); keep in sync with LOCALES there
 DEFAULT_LOCALE = "en"
-MERGE_KEYS = ("agents", "fallbackPalette", "workflow", "locale", "public_office")
+MERGE_KEYS = ("agents", "fallbackPalette", "workflow", "locale", "public_office", "cli_engines")
+ENGINE_MAX = 12                 # cli_engines entries kept (3D office has room for this many engine orbs)
+ENGINE_BUILTINS = ("claude", "opencode")   # engines with a dedicated scanner + existing 3D orb
+ENGINE_SHAPES = ("ico", "dodeca", "tetra", "octa", "box", "torus")  # src/office/OfficeScene3D.ts ENGINE_GEOS
+# The only arguments an engine may ever be run with (version probe). Anything else is rejected.
+ENGINE_VERSION_ARGS = ("--version", "-version", "-v", "-V", "version")
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 _HEX = re.compile(r"^#[0-9A-Fa-f]{6}$")
@@ -199,8 +204,84 @@ def load_team() -> dict:
         "fallbackPalette": palette,
         "workflow": _workflow(merged.get("workflow"), warnings),
         "public_office": _public_office(merged.get("public_office"), warnings),
+        "cli_engines": _cli_engines(merged.get("cli_engines"), palette, warnings),
         "warnings": warnings,
     }
+
+
+def _str_list(v, limit: int, max_len: int) -> list[str] | None:
+    if not isinstance(v, list):
+        return None
+    return [s.strip()[:max_len] for s in v if isinstance(s, str) and s.strip()][:limit]
+
+
+def _cli_engines(raw, palette: list, warnings: list) -> list[dict]:
+    """Installed CLI coding engines shown as agents (api/sources/engines.py does the detection).
+
+    Each entry: id, name, bin (command on PATH, absolute path or ~/path), version_args (allowlisted
+    flags only, default ["--version"]), process_match (program basenames, or path substrings when they
+    contain "/"), process_ignore (args that make a process not count), builtin ("claude" | "opencode":
+    status from the existing scanner, existing 3D orb), color ({dark, light} or "#RRGGBB"), glyph
+    (1-4 chars), shape (3D orb geometry). Invalid entries are dropped with a warning."""
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        warnings.append("cli_engines must be a list, ignored")
+        return []
+    out: list[dict] = []
+    seen: set = set()
+    builtins: set = set()
+    for i, e in enumerate(raw):
+        if not isinstance(e, dict) or not isinstance(e.get("id"), str) or not _ID.match(e["id"]):
+            warnings.append(f"cli_engines[{i}]: missing or invalid id, entry ignored")
+            continue
+        eid = e["id"]
+        if eid in seen:
+            warnings.append(f"cli_engines[{i}]: duplicate id {eid!r}, entry ignored")
+            continue
+        binv = _text(e.get("bin"), 300)
+        if not binv or "\0" in binv:
+            warnings.append(f"cli_engines[{i}] ({eid}): bin is required, entry ignored")
+            continue
+        if len(out) >= ENGINE_MAX:
+            warnings.append(f"cli_engines: more than {ENGINE_MAX} engines, {eid!r} and later ignored")
+            break
+        builtin = e.get("builtin")
+        if builtin is not None and (builtin not in ENGINE_BUILTINS or builtin in builtins):
+            warnings.append(f"cli_engines[{i}] ({eid}): builtin must be one of {list(ENGINE_BUILTINS)} "
+                            "and used once, treated as a generic engine")
+            builtin = None
+        if builtin:
+            builtins.add(builtin)
+        vargs = e.get("version_args", ["--version"])
+        if not (isinstance(vargs, list) and 1 <= len(vargs) <= 2 and all(a in ENGINE_VERSION_ARGS for a in vargs)):
+            warnings.append(f"cli_engines[{i}] ({eid}): version_args may only use {list(ENGINE_VERSION_ARGS)}, "
+                            "using [\"--version\"]")
+            vargs = ["--version"]
+        color = e.get("color")
+        if isinstance(color, str) and _HEX.match(color):
+            color = {"dark": color, "light": color}
+        col = _color(color)
+        if color is not None and col is None:
+            warnings.append(f"cli_engines[{i}] ({eid}): color must be #RRGGBB or {{dark, light}}, using fallback palette")
+        if col is None:
+            col = dict(palette[fallback_index("engine:" + eid, len(palette))])
+        shape = e.get("shape")
+        if shape is not None and shape not in ENGINE_SHAPES:
+            warnings.append(f"cli_engines[{i}] ({eid}): shape must be one of {list(ENGINE_SHAPES)}, using \"ico\"")
+            shape = None
+        name = _text(e.get("name"), 60) or eid
+        glyph = _text(e.get("glyph"), 4) or "".join(w[0] for w in name.split()[:3]).upper()
+        match = _str_list(e.get("process_match"), 8, 120)
+        if not match:
+            match = [Path(binv).name]
+        out.append({
+            "id": eid, "name": name, "bin": binv, "version_args": list(vargs),
+            "process_match": match, "process_ignore": _str_list(e.get("process_ignore"), 16, 60) or [],
+            "builtin": builtin, "color": col, "glyph": glyph, "shape": shape or "ico",
+        })
+        seen.add(eid)
+    return out
 
 
 _ORIGIN = re.compile(r"^https://[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(:[0-9]{1,5})?$")

@@ -2,6 +2,17 @@
   "$comment": "Default (generic) agent roster, committed. To customize: copy to config/agents.local.json (git-ignored) or point MISSION_CONTROL_V2_AGENTS_CONFIG at your own file. Top-level keys in the local file replace the ones here; missing keys fall back to this file. See README 'Customizing the agent roster'.",
   "locale": "en",
   "public_office": { "enabled": false, "openclaw": false, "frame_ancestors": [] },
+  "cli_engines": [
+    { "id": "claude", "name": "Claude Code", "bin": "claude", "builtin": "claude",
+      "color": { "dark": "#F97316", "light": "#C2410C" }, "glyph": "CC", "shape": "octa" },
+    { "id": "opencode", "name": "OpenCode", "bin": "opencode", "builtin": "opencode",
+      "color": { "dark": "#14B8A6", "light": "#0F766E" }, "glyph": "OPC", "shape": "ico" },
+    { "id": "antigravity", "name": "Antigravity CLI", "bin": "agy", "process_match": ["agy"],
+      "color": { "dark": "#6366F1", "light": "#4338CA" }, "glyph": "AG", "shape": "dodeca" },
+    { "id": "commandcode", "name": "Command Code", "bin": "commandcode",
+      "process_match": ["commandcode", "command-code", "cmdc", "node_modules/command-code/"],
+      "color": { "dark": "#D946EF", "light": "#A21CAF" }, "glyph": "CMD", "shape": "torus" }
+  ],
   "agents": [
     {
       "id": "default", "displayName": "Coordinator", "shortName": "Coordinator", "role": "Lead Agent / Coordinator",

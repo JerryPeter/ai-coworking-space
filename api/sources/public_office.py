@@ -3,7 +3,8 @@
 Served WITHOUT auth, so the payload is built as a brand-new dict from an explicit allowlist; nothing is
 copied wholesale from the authenticated feeds. Per agent only:
   id (opaque HMAC, not the profile name), kind, displayName, shortName, role, color, desk, seat, figure, status
-plus the coarse state of the two tool orbs and generated_at. Never: tasks, sessions, memory, models, tokens,
+plus the coarse state of the two tool orbs, the configured CLI engines (opaque id, name, builtin, status,
+color, glyph, shape, version) and generated_at. Never: tasks, sessions, memory, models, tokens,
 paths, pids, cmdlines, reasons, timestamps of activity.
 
 Who appears:
@@ -22,13 +23,14 @@ import time
 from datetime import datetime, timezone
 
 from api import config
-from api.sources import claude_tool, openclaw, opencode, team
+from api.sources import claude_tool, engines, openclaw, opencode, team
 from api.sources.office import office_state
 
 CACHE_TTL = 5.0
 STATUSES = ("working", "idle", "offline")
 AGENT_KEYS = ("id", "kind", "displayName", "shortName", "role", "color", "desk", "seat", "figure", "status")
-TOP_KEYS = ("locale", "agents", "tools", "generated_at")
+ENGINE_KEYS = ("id", "name", "builtin", "status", "color", "glyph", "shape", "version")
+TOP_KEYS = ("locale", "agents", "tools", "engines", "generated_at")
 
 # OpenClaw team: fixed desks 5..8 and colors, same as the dashboard's 3D office (src/views/Office.tsx).
 OPENCLAW_ORDER = ("chief", "researcher", "writer", "reviewer")
@@ -84,6 +86,11 @@ def build_public_office(settings: dict | None = None) -> dict:
             agents.append(_agent("openclaw", n, label, label, "OpenClaw", color, desk, None, None, st))
     claude = claude_tool.scan_claude_tool()["state"]
     opc = opencode.scan_opencode()["state"]
+    pub_engines = [{
+        "id": public_id("engine", e["id"]), "name": e["name"][:40], "builtin": e["builtin"],
+        "status": e["status"] if e["status"] in STATUSES else "offline",
+        "color": e["color"]["dark"], "glyph": e["glyph"], "shape": e["shape"], "version": e["version"],
+    } for e in engines.detect(roster["cli_engines"], probe=False)]   # cached versions only, never a probe
     return {
         "locale": roster["locale"],
         "agents": agents,
@@ -91,6 +98,7 @@ def build_public_office(settings: dict | None = None) -> dict:
             "claude": claude if claude in ("working", "idle") else "offline",
             "opencode": opc if opc in ("working", "standby") else "offline",
         },
+        "engines": pub_engines,
         "generated_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
     }
 
