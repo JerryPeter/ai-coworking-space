@@ -6,7 +6,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { t as tr } from "../i18n";
 import type {
-  AgentsResponse, CronJobsResponse, CronRunsResponse, DashboardSummary, GraphifyFindingsResponse,
+  AgentsResponse, CronJobsResponse, EnginesResponse, CronRunsResponse, DashboardSummary, GraphifyFindingsResponse,
   GraphifyJobResponse, GraphifyStatsResponse, GraphifyTopNodesResponse, KanbanResponse,
   MemoryResponse, OfficeStateResponse, OpenClawAgentsResponse, OutboxDraft, OutboxList, SessionsResponse, SkillsResponse, ToolsResponse,
   UsageLimits, UsageSummary,
@@ -131,6 +131,7 @@ export async function apiPost<T>(path: string, body?: unknown, opts: { token?: s
 export const endpoints = {
   agents: "/api/agents",
   tools: "/api/agents/tools",
+  engines: "/api/engines",
   office: "/api/office/state",
   openclaw: "/api/openclaw/agents",
   summary: "/api/dashboard/summary",
@@ -158,6 +159,7 @@ export const endpoints = {
 export interface EndpointTypes {
   "/api/agents": AgentsResponse;
   "/api/agents/tools": ToolsResponse;
+  "/api/engines": EnginesResponse;
   "/api/office/state": OfficeStateResponse;
   "/api/openclaw/agents": OpenClawAgentsResponse;
   "/api/dashboard/summary": DashboardSummary;

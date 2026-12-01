@@ -83,12 +83,14 @@ export const en = {
   // ---- agent location text
   "office.loc.claude": "Agent Work Area, floor 2",
   "office.loc.opencode": "Agent Work Area · OpenCode, floor 2",
+  "office.loc.engine": "Agent Work Area · {name}, floor 2",
   "office.loc.at": "{room}, floor {floor}",
   "office.loc.heading": "Heading to {room}, floor {floor}",
 
   // ---- built-in tool roles
   "office.role.claude": "Coding tool",
   "office.role.opencode": "Terminal engine",
+  "office.role.cliEngine": "CLI engine",
 
   // ---- roster + detail panel
   "office.roster.aria": "Agent list",
@@ -105,6 +107,7 @@ export const en = {
   "office.roster.badgeOpencode": "OpenCode engine",
   "office.roster.badgeOpenclaw": "OpenClaw agent",
   "office.roster.badgeHermes": "Hermes agent",
+  "office.roster.badgeEngine": "{name} CLI engine",
   "office.detail.role": "Role",
   "office.detail.status": "Status",
   "office.detail.location": "Location",
@@ -112,6 +115,7 @@ export const en = {
   "office.detail.reason": "Reason",
   "office.detail.activity": "Last active",
   "office.detail.since": "Since",
+  "office.detail.version": "Version",
   "office.rooms.floor": "Floor {n}",
   "office.rooms.goTo": "Move camera to {room} (floor {floor})",
 
@@ -279,11 +283,13 @@ export const id: Dict<typeof en> = {
 
   "office.loc.claude": "Area Kerja Agen, lantai 2",
   "office.loc.opencode": "Area Kerja Agen · OpenCode, lantai 2",
+  "office.loc.engine": "Area Kerja Agen · {name}, lantai 2",
   "office.loc.at": "{room}, lantai {floor}",
   "office.loc.heading": "Menuju {room}, lantai {floor}",
 
   "office.role.claude": "Coding tool",
   "office.role.opencode": "Terminal engine",
+  "office.role.cliEngine": "Mesin CLI",
 
   "office.roster.aria": "Daftar agent",
   "office.roster.close": "Tutup",
@@ -299,6 +305,7 @@ export const id: Dict<typeof en> = {
   "office.roster.badgeOpencode": "OpenCode engine",
   "office.roster.badgeOpenclaw": "OpenClaw agent",
   "office.roster.badgeHermes": "Hermes agent",
+  "office.roster.badgeEngine": "Mesin CLI {name}",
   "office.detail.role": "Peran",
   "office.detail.status": "Status",
   "office.detail.location": "Lokasi",
@@ -306,6 +313,7 @@ export const id: Dict<typeof en> = {
   "office.detail.reason": "Alasan",
   "office.detail.activity": "Aktivitas",
   "office.detail.since": "Sejak",
+  "office.detail.version": "Versi",
   "office.rooms.floor": "Lantai {n}",
   "office.rooms.goTo": "Pindah kamera ke {room} (lantai {floor})",
 

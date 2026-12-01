@@ -25,6 +25,27 @@ export interface Tool {
 }
 export interface ToolsResponse { tools: Tool[]; source: string }
 
+// CLI engines (config `cli_engines`). `builtin` engines keep their legacy scanner/scene id.
+export type EngineStatus = "working" | "idle" | "offline" | "unknown";
+export type EngineShape = "ico" | "dodeca" | "tetra" | "octa" | "box" | "torus";
+export interface CliEngine {
+  id: string;
+  name: string;
+  kind: "cli_engine";
+  builtin: null | "claude" | "opencode";
+  installed: boolean;
+  version: string | null;
+  status: EngineStatus;
+  detail: string | null;
+  process_count: number;
+  pids: number[];
+  bin_path: string | null;
+  color: { dark: string; light: string };
+  glyph: string;
+  shape: EngineShape;
+}
+export interface EnginesResponse { engines: CliEngine[]; count: number; source: string }
+
 export interface OfficeAgent {
   name: string;
   display_name: string;
