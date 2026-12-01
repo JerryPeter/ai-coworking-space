@@ -13,6 +13,7 @@
 // - The DOM toolbar is replaced by the methods on the returned TownHall object (driven by Office.tsx).
 import * as THREE from "three";
 import { CSS2DObject } from "three/examples/jsm/renderers/CSS2DRenderer.js";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { t as tr, type TKey } from "../i18n";
 import { createIsland, type Island } from "./island";
 
@@ -1225,9 +1226,9 @@ export function createTownHall(scene: THREE.Scene, shadowSize = 4096): TownHall 
   /* ---------- SITE ---------- */
   let vendGroup: THREE.Group | null = null;
   const walkers: { p: THREE.Group; dir: number; speed: number; ph: number }[] = [];
-  // Road traffic: moves along X and wraps at the road ends (wx(-1500)..wx(3500)); wheels spin with speed.
+  // Road traffic: moves along X and wraps at the road ends (wx(-1100)..wx(3100), inside the shrub plugs); wheels spin with speed.
   const vehicles: { p: THREE.Group; dir: number; speed: number; wheels: THREE.Mesh[]; r: number }[] = [];
-  const ROAD_X0 = wx(-1500), ROAD_X1 = wx(3500);
+  const ROAD_X0 = wx(-1100), ROAD_X1 = wx(3100);
   const clouds: THREE.Group[] = []; const streetLights: THREE.PointLight[] = [];
   let island: Island | null = null;
   function buildSite(g: THREE.Group) {
@@ -1358,14 +1359,23 @@ export function createTownHall(scene: THREE.Scene, shadowSize = 4096): TownHall 
       const hz = y1 === y2, len = hz ? Math.abs(x2 - x1) * S + 0.4 : Math.abs(y2 - y1) * S + 0.4; const t = texFrom(tg, len / 0.4, 1); if (!hz) t.rotation = Math.PI / 2;
       const m = new THREE.Mesh(UB, new THREE.MeshLambertMaterial({ map: t })); if (hz) m.scale.set(len, 0.02, 0.4); else m.scale.set(0.4, 0.02, len); m.position.set(wx((x1 + x2) / 2), 0.13, wz((y1 + y2) / 2)); m.receiveShadow = true; g.add(m);
     };
-    tac(-1500, 2115, -320, 2115); tac(-320, 2115, -320, 2205); tac(-320, 2205, 20, 2205); tac(20, 2205, 20, 2115); tac(20, 2115, 3500, 2115);
-    patch(g, -1500, 2268, 3500, 2290, "#8a3b22", { y: 0, th: 0.15 });
-    patch(g, -1500, 2290, 3500, 2650, "#4b4f55", { y: 0, th: 0.03 }); bx(g, 100, 0.16, 0.12, "#b9bcbf", wx(1000), 0, wz(2291), false);
-    for (let x = -1500; x < 3500; x += 220) bx(g, 2.2, 0.01, 0.14, "#ffffff", wx(x + 60), 0.035, wz(2470), false);
-    bx(g, 100, 0.01, 0.1, "#e8e8e8", wx(1000), 0.035, wz(2304), false); bx(g, 100, 0.01, 0.1, "#e8e8e8", wx(1000), 0.035, wz(2636), false);
+    tac(-1100, 2115, -320, 2115); tac(-320, 2115, -320, 2205); tac(-320, 2205, 20, 2205); tac(20, 2205, 20, 2115); tac(20, 2115, 3100, 2115);
+    patch(g, -1100, 2268, 3100, 2290, "#8a3b22", { y: 0, th: 0.15 });
+    patch(g, -1100, 2290, 3100, 2650, "#4b4f55", { y: 0, th: 0.03 }); bx(g, 84, 0.16, 0.12, "#b9bcbf", wx(1000), 0, wz(2291), false);
+    for (let x = -1100; x + 170 < 3100; x += 220) bx(g, 2.2, 0.01, 0.14, "#ffffff", wx(x + 60), 0.035, wz(2470), false);
+    bx(g, 84, 0.01, 0.1, "#e8e8e8", wx(1000), 0.035, wz(2304), false); bx(g, 84, 0.01, 0.1, "#e8e8e8", wx(1000), 0.035, wz(2636), false);
+    // Road ends (island edge): asphalt turning circles closed by a dense shrub plug, so wrapping traffic disappears into it.
+    {
+      const rz = wz(2470), circ = [ROAD_X0, ROAD_X1].map((x) => new THREE.CircleGeometry(5, 18).rotateX(-Math.PI / 2).translate(x, 0.025, rz));
+      g.add(new THREE.Mesh(mergeGeometries(circ), mat("#4b4f55")));
+      const bush: THREE.BufferGeometry[] = [];
+      for (const sx of [-1, 1]) for (const [dx, dz, r] of [[3.2, -3.4, 1.3], [4.4, -1.4, 1.4], [4.8, 0.8, 1.35], [4.2, 2.9, 1.3], [2.8, 4.2, 1.2]])
+        bush.push(new THREE.IcosahedronGeometry(r, 0).rotateY(dx + dz).translate(sx * (42 + dx), r * 0.55, rz + dz));
+      g.add(new THREE.Mesh(mergeGeometries(bush), mat("#4f7a3a", { flatShading: true })));
+    }
     // hedge + white planters along the office fence
     // Segments stop at the two gates (gaps 940-1160 / 1340-1760 in the fence above); shrubs (r <= 0.5 m = 25 px) stay inside.
-    for (const [a, b] of [[-1500, 940], [1160, 1340], [1760, 3500]]) {
+    for (const [a, b] of [[-1100, 940], [1160, 1340], [1760, 3100]]) {
       const len = (b - a) * S; bx(g, len, 0.95, 0.6, "#4e8a3c", wx((a + b) / 2), 0.12, wz(2028));
       for (let x = a + 30; x <= b - 25; x += 60) ico(g, 0.38 + rnd() * 0.12, rnd() > 0.5 ? "#4e8a3c" : "#5c9a46", wx(x), 1.05, wz(2028));
       for (let x = a + 150; x < b - 60; x += 300) { if (x > -300 && x < 0) continue; put(g, WhitePlanter(), x, 2048, 0, 0.12); }
@@ -1374,9 +1384,9 @@ export function createTownHall(scene: THREE.Scene, shadowSize = 4096): TownHall 
     const vend = [[2270, 100]];
     // Keep both gate corridors clear: gate gaps ±60 px margin for the 1.25 m mulch pit.
     const gateLane = [[880, 1220], [1280, 1820]];
-    for (let x = -1450; x < 3500; x += 240) { if (vend.some((v) => Math.abs(x - v[0]) < v[1]) || gateLane.some(([a, b]) => x >= a && x <= b)) continue; put(g, MulchPit(), x, 2235, 0, 0); put(g, TreeSlim(0.95 + rnd() * 0.2), x, 2235, rnd() * 360, 0.14); }
-    [-1330, -850, 830, 2510, 2680].forEach((x) => put(g, ParkBench(), x, 2210, 0, 0.12));
-    [-1450, -490, 470, 1180, 2150, 3110].forEach((x) => { put(g, StreetLamp("#e8e8e8"), x, 2278, 180, 0.12); const pl = new THREE.PointLight("#ffd98a", 0, 16, 1); pl.position.set(wx(x), 3.8, wz(2278) + 0.95); g.add(pl); streetLights.push(pl); });
+    for (let x = -1050; x < 3100; x += 240) { if (vend.some((v) => Math.abs(x - v[0]) < v[1]) || gateLane.some(([a, b]) => x >= a && x <= b)) continue; put(g, MulchPit(), x, 2235, 0, 0); put(g, TreeSlim(0.95 + rnd() * 0.2), x, 2235, rnd() * 360, 0.14); }
+    [-1000, -850, 830, 2510, 2680].forEach((x) => put(g, ParkBench(), x, 2210, 0, 0.12));
+    [-1050, -490, 470, 1180, 2150, 3050].forEach((x) => { put(g, StreetLamp("#e8e8e8"), x, 2278, 180, 0.12); const pl = new THREE.PointLight("#ffd98a", 0, 16, 1); pl.position.set(wx(x), 3.8, wz(2278) + 0.95); g.add(pl); streetLights.push(pl); });
     // street vendors (group, toggled from the visual settings)
     const vG = G(); g.add(vG); vendGroup = vG;
     put(vG, PecelLele(), -150, 2116, 0, 0.12);

@@ -102,6 +102,81 @@ function topGeometry(outline: THREE.Vector2[]): THREE.BufferGeometry {
   return g;
 }
 
+/** Edge point where the line z = c (axis "z") or x = c (axis "x") crosses the outline; side picks min (-1) or max (+1). */
+function edgeAt(o: THREE.Vector2[], axis: "x" | "z", c: number, side: 1 | -1): THREE.Vector2 {
+  let best: THREE.Vector2 | null = null;
+  o.forEach((p, i) => {
+    const q = o[(i + 1) % o.length];
+    const a = axis === "z" ? p.y : p.x, b = axis === "z" ? q.y : q.x;
+    if ((a - c) * (b - c) > 0 || a === b) return;
+    const hit = p.clone().lerp(q, (c - a) / (b - a));
+    const v = axis === "z" ? hit.x : hit.y;
+    if (!best || side * v > side * (axis === "z" ? best.x : best.y)) best = hit;
+  });
+  return best ?? new THREE.Vector2(CX, CZ);
+}
+
+/** Waterfall sources on the actual edge: west (z = -20) and south (x = -22). Outward unit normal in n. */
+export function waterfallSpots(o: THREE.Vector2[]) {
+  return [
+    { p: edgeAt(o, "z", -20, -1), n: new THREE.Vector2(-1, 0), w: 4, h: 30 },
+    { p: edgeAt(o, "x", -22, 1), n: new THREE.Vector2(0, 1), w: 3.5, h: 26 },
+  ];
+}
+
+/** Outline moved inwards by ~d metres (towards the island centre). */
+function inset(o: THREE.Vector2[], d: number): THREE.Vector2[] {
+  const c = new THREE.Vector2(CX, CZ);
+  return o.map((p) => p.clone().add(c.clone().sub(p).normalize().multiplyScalar(d)));
+}
+
+/** Points every `step` metres along a closed polygon, with the travel direction (for rails). */
+function walk(o: THREE.Vector2[], step: number): { p: THREE.Vector2; dir: THREE.Vector2 }[] {
+  const out: { p: THREE.Vector2; dir: THREE.Vector2 }[] = []; let carry = 0;
+  o.forEach((a, i) => {
+    const b = o[(i + 1) % o.length], len = a.distanceTo(b), dir = b.clone().sub(a).normalize();
+    for (let s = carry; s < len; s += step) out.push({ p: a.clone().addScaledVector(dir, s), dir });
+    carry = (step - ((len - carry) % step)) % step;
+  });
+  return out;
+}
+
+/** Non-indexed, uv-less copy with a flat vertex colour, so mixed primitives merge into one mesh. */
+function painted(g: THREE.BufferGeometry, hex: string): THREE.BufferGeometry {
+  const n = g.index ? g.toNonIndexed() : g; n.deleteAttribute("uv");
+  const c = new THREE.Color(hex), cnt = n.attributes.position.count, arr = new Float32Array(cnt * 3);
+  for (let i = 0; i < cnt; i++) arr.set([c.r, c.g, c.b], i * 3);
+  n.setAttribute("color", new THREE.BufferAttribute(arr, 3)); return n;
+}
+
+/** Low fence 2 m inside the edge (posts + 2 rails), with 7 m gaps at the waterfalls. */
+function fenceGeometry(o: THREE.Vector2[], gaps: THREE.Vector2[]): THREE.BufferGeometry {
+  const pts = walk(inset(o, 2), 2.2).filter((q) => gaps.every((g) => q.p.distanceTo(g) > 3.5 + 2));
+  const parts: THREE.BufferGeometry[] = [];
+  pts.forEach((q, i) => {
+    parts.push(painted(new THREE.BoxGeometry(0.14, 0.62, 0.14).translate(q.p.x, 0.31, q.p.y), "#5c4a33"));
+    const nx = pts[(i + 1) % pts.length], len = q.p.distanceTo(nx.p);
+    if (len > 3) return; // gap (waterfall) or wrap-around
+    const mid = q.p.clone().add(nx.p).multiplyScalar(0.5), ang = Math.atan2(-(nx.p.y - q.p.y), nx.p.x - q.p.x);
+    for (const y of [0.28, 0.52]) parts.push(painted(new THREE.BoxGeometry(len, 0.07, 0.06).rotateY(ang).translate(mid.x, y, mid.y), "#e9e4d8"));
+  });
+  return mergeGeometries(parts);
+}
+
+/** Low-poly edge trees every ~9 m, kept off the road ends / plugs and the waterfall sources. */
+function edgeTreesGeometry(o: THREE.Vector2[], gaps: THREE.Vector2[], seed: number): THREE.BufferGeometry {
+  const r = seeded(seed), parts: THREE.BufferGeometry[] = [];
+  walk(inset(o, 3.6), 9).forEach((q, i) => {
+    const { x, y: z } = q.p;
+    if (z > 16 && Math.abs(x) > 34) return; // road corridor + end plugs
+    if (gaps.some((g) => q.p.distanceTo(g) < 8)) return;
+    const s = r() < 0.5 ? 0.8 : 1.1;
+    parts.push(painted(new THREE.CylinderGeometry(0.18 * s, 0.26 * s, 1.6 * s, 6).translate(x, 0.8 * s, z), "#6b4a32"));
+    parts.push(painted(new THREE.IcosahedronGeometry(1.5 * s, 0).rotateY(r() * 6).translate(x, 2.5 * s, z), i % 2 ? "#6fae3e" : "#8fcf55"));
+  });
+  return mergeGeometries(parts);
+}
+
 const SKY_VS = `varying vec3 vP; void main() { vP = position; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
 const SKY_FS = `uniform vec3 top; uniform vec3 horizon; uniform vec3 bottom; varying vec3 vP;
 void main() { float h = normalize(vP).y;
@@ -135,6 +210,11 @@ export function createIsland(opts: IslandOpts): Island {
   const cliffMat = new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true });
   const cliff = new THREE.Mesh(mergeGeometries(cliffParts), cliffMat); cliff.name = "islandCliff"; group.add(cliff);
   const satTop = new THREE.Mesh(mergeGeometries(satTops), grassMat); satTop.name = "islandSatTops"; satTop.receiveShadow = true; group.add(satTop);
+
+  // --- edge fence + edge trees (one merged mesh each, vertex-coloured, share the cliff material) ---
+  const wf = waterfallSpots(outline);
+  const fence = new THREE.Mesh(fenceGeometry(outline, wf.map((w) => w.p)), cliffMat); fence.name = "islandFence"; group.add(fence);
+  const trees = new THREE.Mesh(edgeTreesGeometry(outline, wf.map((w) => w.p), 5150), cliffMat); trees.name = "islandEdgeTrees"; group.add(trees);
 
   const tmp = new THREE.Color();
   function setTheme(th: IslandTheme) {
