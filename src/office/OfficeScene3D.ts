@@ -23,6 +23,7 @@ import { CSS2DObject, CSS2DRenderer } from "three/examples/jsm/renderers/CSS2DRe
 import { createTownHall, FT, LH, S as PXS, wx, wz, type FloorMode, type Scope, type StyleNo, type TownHall, type Weather } from "./townhall";
 import type { TimeOfDay } from "./palettes";
 import { createNACs, type NacCrowd } from "./nac";
+import { Bulb, disposeBulbShared, setBulbNight } from "./bulb";
 import { t as tr, type TKey } from "../i18n";
 
 export type { TimeOfDay, FloorMode, Scope, StyleNo, Weather };
@@ -124,6 +125,8 @@ interface Agent3D {
   orb?: Orb;
   /** OpenCode is an engine, not a person: rendered as a floating dark orb. */
   terminal?: Terminal;
+  /** Light bulb shown while working (humanoid agents only). */
+  bulb?: Bulb;
 }
 /** One orbiting ember (units: orb radii, like the reference's R-relative maths). */
 interface Ember { a: number; rad: number; spd: number; dy: number; vy: number; size: number; max: number; life: number; fl: number }
@@ -360,6 +363,7 @@ export class OfficeScene3D {
   private down: { x: number; y: number } | null = null;
   private ro: ResizeObserver;
   private prevColorManagement: boolean;
+  private camK = 1;
   private opts: SceneOptions;
 
   // DOM: roster + detail panel, owned by the scene.
@@ -446,6 +450,7 @@ export class OfficeScene3D {
         const s = this.pickSpot(a);
         if (s && s === a.spot && a.atSpot) { this.setPose(a, this.poseFor(a, s)); this.deskGlow(a); this.ctoFX(a); } else this.go(a, s);
         this.setDim(a, status === "offline");
+        a.bulb?.setOn(status === "working");
       }
       changed = true;
     }
@@ -526,6 +531,7 @@ export class OfficeScene3D {
       if ((o as THREE.Light).isLight) (o as THREE.Light).dispose();
     });
     this.geos.forEach(kill); this.mats.forEach(kill); this.dimMats.forEach(kill); kill(this.HIT);
+    disposeBulbShared();
     this.renderer.dispose();
     this.renderer.forceContextLoss();
     c.remove();
@@ -722,14 +728,14 @@ export class OfficeScene3D {
     const ring = new THREE.Mesh(this.geo("ring", () => new THREE.RingGeometry(0.5, 0.64, 28)),
       new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, transparent: true, opacity: 0.95, depthTest: false }));
     ring.rotation.x = -Math.PI / 2; ring.position.y = 0.04; ring.visible = false; ring.renderOrder = 5; g.add(ring);
-    const tag = this.makeTag(g, 2.0);
+    const tag = this.makeTag(g, 2.25);
     const z = this.textSprite(96, 64, 0.75, 0.5), zc = z.c.getContext("2d")!;
     zc.font = "700 34px " + FONT; zc.fillStyle = "#ffffff"; zc.strokeStyle = "rgba(30,40,60,.85)"; zc.lineWidth = 5;
     zc.strokeText("z z z", 6, 42); zc.fillText("z z z", 6, 42); z.tex.needsUpdate = true; z.sp.visible = false; g.add(z.sp);
     const bubble = (txt: string, bg: string, fg: string) => {
       const b = this.textSprite(96, 96, 0.5, 0.5), c = b.c.getContext("2d")!;
       c.fillStyle = bg; rr(c, 8, 8, 80, 80, 40); c.fill(); c.fillStyle = fg; c.font = "700 50px " + FONT; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(txt, 48, 52);
-      b.tex.needsUpdate = true; b.sp.position.set(0.45, 2.45, 0); b.sp.visible = false; g.add(b.sp); return b.sp;
+      b.tex.needsUpdate = true; b.sp.position.set(0.45, 2.7, 0); b.sp.visible = false; g.add(b.sp); return b.sp;
     };
     const a: Agent3D = {
       data: d, group: g, body, lightMat, shirt: sm, legL, legR, armL, armR, book, hit, ring, tag, zzz: z.sp,
@@ -801,14 +807,14 @@ export class OfficeScene3D {
     const ring = new THREE.Mesh(this.geo("ring", () => new THREE.RingGeometry(0.5, 0.64, 28)),
       new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, transparent: true, opacity: 0.95, depthTest: false }));
     ring.rotation.x = -Math.PI / 2; ring.position.y = 0.04; ring.visible = false; ring.renderOrder = 5; g.add(ring);
-    const tag = this.makeTag(g, 2.0);
+    const tag = this.makeTag(g, 2.25);
     const z = this.textSprite(96, 64, 0.75, 0.5), zc = z.c.getContext("2d")!;
     zc.font = "700 34px " + FONT; zc.fillStyle = "#ffffff"; zc.strokeStyle = "rgba(30,40,60,.85)"; zc.lineWidth = 5;
     zc.strokeText("z z z", 6, 42); zc.fillText("z z z", 6, 42); z.tex.needsUpdate = true; z.sp.visible = false; g.add(z.sp);
     const bubble = (txt: string, bg: string, fg: string) => {
       const b = this.textSprite(96, 96, 0.5, 0.5), c = b.c.getContext("2d")!;
       c.fillStyle = bg; rr(c, 8, 8, 80, 80, 40); c.fill(); c.fillStyle = fg; c.font = "700 50px " + FONT; c.textAlign = "center"; c.textBaseline = "middle"; c.fillText(txt, 48, 52);
-      b.tex.needsUpdate = true; b.sp.position.set(0.45, 2.45, 0); b.sp.visible = false; g.add(b.sp); return b.sp;
+      b.tex.needsUpdate = true; b.sp.position.set(0.45, 2.7, 0); b.sp.visible = false; g.add(b.sp); return b.sp;
     };
     const a: Agent3D = {
       data: d, group: g, body, lightMat, shirt: sm, legL, legR, armL, armR, book, hit, ring, tag, zzz: z.sp,
@@ -1077,6 +1083,8 @@ export class OfficeScene3D {
       const s = this.pickSpot(a);
       if (s) this.place(a, s);
       this.setDim(a, d.status === "offline");
+      a.bulb = new Bulb(a.phase, this.reduce); a.group.add(a.bulb.root);
+      if (d.status === "working") a.bulb.setOn(true, { initial: true, delay: Math.min(a.deskIdx * 0.08, 0.64) });
     }
     if (this.pendingFocus === id) { this.pendingFocus = null; this.select(id); }
     this.dirty = true;
@@ -1089,8 +1097,9 @@ export class OfficeScene3D {
     a.tag.el.remove();
     a.group.traverse((o) => {
       const m = o as THREE.Mesh;
-      if ((o as THREE.Sprite).isSprite && !(a.terminal && o === a.terminal.glow)) { const sm = m.material as THREE.SpriteMaterial; sm.map?.dispose(); sm.dispose(); }
+      if ((o as THREE.Sprite).isSprite && !(a.terminal && o === a.terminal.glow) && o !== a.bulb?.sprite) { const sm = m.material as THREE.SpriteMaterial; sm.map?.dispose(); sm.dispose(); }
     });
+    a.bulb?.dispose(); // bulb sprite shares its textures, so only its material goes
     const dimShirt = this.dimMats.get(a.shirt); if (dimShirt) { dimShirt.dispose(); this.dimMats.delete(a.shirt); }
     a.shirt.dispose(); a.lightMat.dispose(); (a.ring.material as THREE.Material).dispose();
     if (a.orb) {
@@ -1218,6 +1227,7 @@ export class OfficeScene3D {
   }
   private stepAgent(a: Agent3D, dt: number, t: number) {
     const p = a.group.position, ph = t * 9 + a.phase;
+    a.bulb?.update(dt, this.camK, this.th.floors[a.floor].visible);
     if (a.path.length) {
       const wp = a.path[0], dx = wp.x - p.x, dz = wp.z - p.z, d = Math.hypot(dx, dz), st = SPEED * dt;
       if (d <= st) { p.x = wp.x; p.z = wp.z; p.y = wp.y; a.path.shift(); this.reach(a, wp); }
@@ -1499,7 +1509,7 @@ export class OfficeScene3D {
   }
 
   // ================================================================== theme
-  private applyTheme() { this.th.setNight(this.tod === "night"); }
+  private applyTheme() { this.th.setNight(this.tod === "night"); setBulbNight(this.tod === "night"); }
 
   // ================================================================== events + loop
   private onControlsStart = () => { this.tween = null; };
@@ -1560,6 +1570,8 @@ export class OfficeScene3D {
     }
     this.controls.update();
     this.clampView();
+    // Halo-only size boost so a lit bulb stays readable from the overview camera.
+    this.camK = 1 + THREE.MathUtils.clamp((this.camera.position.distanceTo(this.controls.target) - 20) / 50, 0, 1) * 0.8;
     for (const a of this.agents) { if (a.orb) this.stepOrb(a, dt, t); else if (a.terminal) this.stepTerminal(a, dt, t); else this.stepAgent(a, dt, t); }
     this.detailClock += dt;
     if (this.detailClock > 1) { this.detailClock = 0; if (this.selected) this.renderDetail(); }
