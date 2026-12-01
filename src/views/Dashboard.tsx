@@ -88,7 +88,7 @@ export default function Dashboard() {
               {showCli && (
                 <>
                   <div className="team-divider"><span className="eyebrow">{t("views.dashboard.cliEngines")}</span></div>
-                  <MiniToolCard tool={team.tool} version={claudeVersion} />
+                  <MiniToolCard tool={team.tool} version={claudeVersion} engine={engineList.find((e) => e.builtin === "claude")} />
                   {engineList.filter((e) => e.builtin !== "claude").map((e) => <MiniEngineCard key={e.id} e={e} />)}
                 </>
               )}

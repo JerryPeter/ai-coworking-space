@@ -254,7 +254,6 @@ a.tile:hover { border-color: var(--border-strong); text-decoration: none; color:
 }
 .agent-card .engine-avatar { border-radius: 10px; }
 .engine-tag { color: var(--agent-c); background: color-mix(in srgb, var(--agent-c) 14%, transparent); }
-.mini-engine-meta { align-self: flex-start; white-space: nowrap; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
 
 /* ============ Two-column dashboard ============ */
 .dash-cols { display: grid; grid-template-columns: 7fr 5fr; gap: var(--space-6); }

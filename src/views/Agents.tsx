@@ -80,7 +80,7 @@ export default function Agents() {
         <h2 style={{ margin: 0, fontSize: "var(--text-lg)", fontWeight: 600 }}>{t("views.agents.cliEngines")}</h2>
         <div className="xs muted" style={{ margin: "4px 0 var(--space-4)" }}>{t("views.agents.cliEnginesSource")}</div>
         <div className="agent-grid">
-          <ToolCard tool={team.tool} loading={team.tools.loading} now={now} version={claudeVersion} />
+          <ToolCard tool={team.tool} loading={team.tools.loading} now={now} version={claudeVersion} engine={engineList.find((e) => e.builtin === "claude")} />
           {engines.data
             ? engineList.filter((e) => e.builtin !== "claude").map((e) => <EngineCard key={e.id} e={e} />)
             : !engines.error && [0, 1].map((i) => <Skeleton key={i} h={232} r={12} />)}

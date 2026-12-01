@@ -83,7 +83,11 @@ export default function Office() {
   const oc = useApi(endpoints.openclaw, 15_000);
   const tools = useApi(endpoints.tools, 5_000);
   const engines = useApi(endpoints.engines, 15_000);
-  const opc = openCodeTool(tools.data?.tools);
+  const opcRaw = openCodeTool(tools.data?.tools);
+  // No OpenCode process (tools feed: offline) but the binary is installed (engines feed): show it as standby/idle,
+  // the same "installed, not running" meaning every other CLI engine uses.
+  const opcEngine = engines.data?.engines.find((e) => e.builtin === "opencode");
+  const opc = opcRaw.state === "offline" && opcEngine?.installed ? { state: "standby" as OpenCodeState, detail: opcEngine.detail ?? "" } : opcRaw;
   const { params } = useRoute();
   const now = useNow(5_000);
   const host = useRef<HTMLDivElement>(null);

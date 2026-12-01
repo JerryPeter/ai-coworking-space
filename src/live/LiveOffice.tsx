@@ -148,7 +148,10 @@ export default function LiveOffice() {
     }
     const c = data.tools?.claude;
     s.setRobotState(c === "working" || c === "idle" ? c : "unknown", "");
-    s.setOpenCodeState(opcState(data.tools?.opencode ?? ""), "");
+    const opcBuiltin = data.engines?.find((e) => e.builtin === "opencode");
+    const opcTool = data.tools?.opencode ?? "";
+    // installed but no process: idle in the engines feed -> standby orb (same meaning as on the dashboard)
+    s.setOpenCodeState(opcState(opcTool === "offline" && opcBuiltin?.status === "idle" ? "standby" : opcTool), "");
     ids.push(CLAUDE_AGENT_ID, OPENCODE_AGENT_ID);
     for (const e of extraEngines(data)) {
       const sid = `${ENGINE_PREFIX}${e.id}`;

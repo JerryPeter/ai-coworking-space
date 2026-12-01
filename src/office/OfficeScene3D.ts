@@ -157,18 +157,23 @@ interface Terminal {
   texture: THREE.Texture;
   state: OpenCodeState;
   time: number;
+  /** Emissive intensity while idle/standby (OpenCode stays dark at 0.15; config engines glow a bit more to show their colour). */
+  idle: number;
 }
 
 // Claude orb (left) and OpenCode orb (right of it, left of the work area), 1.62u apart (centre to centre)
 const ORB_POS = { x: wx(539), z: wz(800) };
 const OPENCODE_POS = { x: wx(620), z: wz(800) };
 const OPC_TEAL = 0x14B8A6;
-// CLI engine orbs (floor-plan px): first free slot, stable per engine. Slots 0-5 per CTO; 6-9 are tentative
-// (north row 680 sits ~1u south of the y632 wall) and still need a visual check.
+// CLI engine orbs (floor-plan px): first free slot, stable per engine. Slots 0-3 flank the Claude/OpenCode row (539/620, 800)
+// in the open floor west of the agent pods (pods: centres 760/980/1200 x 690/900, desks reach ~x 697). 4+ use the cross
+// aisles between the pods and the east edge; render-checked for 0-3 only (t_76011d5f).
 const ENGINE_SLOTS: [number, number][] = [
-  [701, 770], [782, 770], [539, 725], [620, 725], [701, 725], [782, 725],
-  [539, 680], [782, 680], [863, 680], [539, 880],
+  [539, 720], [620, 720], [539, 880], [620, 880], [870, 797], [1090, 797],
+  [1310, 797], [539, 960], [1310, 700], [1310, 900],
 ];
+/** Idle/standby emissive of config-driven engine orbs (OpenCode keeps its darker 0.15). */
+const ENGINE_IDLE_EM = 0.4;
 /** deskIdx of engine orbs = ENGINE_DESK0 + slot: never a real desk, keeps roster order stable. */
 const ENGINE_DESK0 = 100;
 /** "#RRGGBB" → "rgba(r,g,b,a)" for canvas gradients. */
@@ -182,7 +187,7 @@ function engineGeometry(shape: string): THREE.BufferGeometry {
     case "tetra": return new THREE.TetrahedronGeometry(ORB_R * 1.05, 0);
     case "octa": return new THREE.OctahedronGeometry(ORB_R * 0.95, 0);
     case "box": return new THREE.BoxGeometry(ORB_R * 1.3, ORB_R * 1.3, ORB_R * 1.3);
-    case "torus": return new THREE.TorusGeometry(ORB_R * 0.7, ORB_R * 0.3, 12, 24);
+    case "torus": return new THREE.TorusGeometry(ORB_R * 0.7, ORB_R * 0.3, 12, 24).rotateX(-1.0); // tilted: reads as a ring from the overview camera, never edge-on
     default: return new THREE.IcosahedronGeometry(ORB_R * 0.95, 1);
   }
 }
@@ -521,7 +526,7 @@ export class OfficeScene3D {
     if (old && (old.color !== meta.color || old.shape !== meta.shape)) this.removeAgent(this.byId.get(sceneId)!);
     const cur = this.byId.get(sceneId);
     if (cur) cur.data.engine = { ...meta }; // glyph/version; setAgentState marks the roster dirty
-    const role = tr("office.role.cliEngine") + (meta.version ? " · v" + meta.version : "");
+    const role = tr("office.role.cliEngine"); // version has its own detail row; keeps the floating label short
     this.setAgentState(sceneId, status, name, label, { role, color: meta.color, engine: { ...meta } });
   }
 
@@ -920,7 +925,7 @@ export class OfficeScene3D {
       legL: new THREE.Group(), legR: new THREE.Group(), armL: new THREE.Group(), armR: new THREE.Group(),
       book: hit, hit, ring, tag, zzz: stub, dots: stub, excl: stub,
       spot: null, path: [], floor: 2, lastNode: "hubW", pose: "stand", atSpot: true, deskIdx, since: null, phase: 0,
-      terminal: { float, mesh, glow, light, texture, state: "unknown", time: 0 },
+      terminal: { float, mesh, glow, light, texture, state: "unknown", time: 0, idle: eng ? ENGINE_IDLE_EM : 0.15 },
     };
     hit.userData.agent = a;
     this.applyTerminal(a);
@@ -935,7 +940,7 @@ export class OfficeScene3D {
       material.color.setHex(0x0f0f0f); material.emissiveIntensity = 0.45;
       (t.glow.material as THREE.SpriteMaterial).opacity = 0.18; t.light.intensity = 0.25;
     } else if (t.state === "standby") {
-      material.color.setHex(0x0f0f0f); material.emissiveIntensity = 0.15;
+      material.color.setHex(0x0f0f0f); material.emissiveIntensity = t.idle;
       (t.glow.material as THREE.SpriteMaterial).opacity = 0.08; t.light.intensity = 0;
     } else {
       material.color.setHex(0x0a0a0a); material.emissiveIntensity = 0;
@@ -957,7 +962,7 @@ export class OfficeScene3D {
       t.float.position.y = ORB_Y + (this.reduce ? 0 : Math.sin(t.time * 2.4) * 0.08);
     } else if (t.state === "standby") {
       t.mesh.rotation.y += d * 0.25;
-      t.mesh.material.emissiveIntensity = 0.15;
+      t.mesh.material.emissiveIntensity = t.idle;
       (t.glow.material as THREE.SpriteMaterial).opacity = 0.08;
       t.light.intensity = 0;
       t.mesh.scale.setScalar(1);
@@ -1462,9 +1467,11 @@ export class OfficeScene3D {
     const eng = a.data.engine;
     const engine = !!a.terminal;
     let fw: HTMLSpanElement;
-    if (eng) { // colour comes from the API, so inline style + one generic class
-      fw = el("span", "o3d-fw o3d-fw-engine", eng.glyph);
-      fw.style.background = eng.color + "24"; fw.style.color = eng.color; fw.style.borderColor = eng.color + "59";
+    // Claude Code CLI (orb) is a CLI engine too: same glyph badge style ("CC" in its orange), not the Hermes "H".
+    const glyph = eng ? { g: eng.glyph, c: eng.color } : a.orb ? { g: "CC", c: CLAUDE_COLOR } : engine ? { g: "OPC", c: OPENCODE_COLOR } : null;
+    if (glyph) { // colour comes from the API (or the Claude constant), so inline style + one generic class
+      fw = el("span", "o3d-fw o3d-fw-engine", glyph.g);
+      fw.style.background = glyph.c + "24"; fw.style.color = glyph.c; fw.style.borderColor = glyph.c + "59";
       fw.title = tr("office.roster.badgeEngine", { name: a.data.name });
     } else {
       fw = el("span", "o3d-fw " + (engine ? "badge-opencode" : oc ? "badge-openclaw" : "badge-hermes"), engine ? "OPC" : oc ? "OC" : "H");

@@ -9,7 +9,7 @@ import { CLAUDE, CLAUDE_ID } from "../../theme/agents";
 import { PixelAvatar } from "../ui/PixelAvatar";
 import { RelTime } from "../ui/States";
 import { StatusBadge, StatusText, type BadgeStatus } from "../ui/StatusBadge";
-import { t } from "../../i18n";
+import { t, type TKey } from "../../i18n";
 
 const openAgent = (id: string) => setParams({ agent: id, tab: null });
 
@@ -68,7 +68,7 @@ export function AgentCard({ m, now }: { m: TeamMember; now: number }) {
   );
 }
 
-export function ToolCard({ tool, loading, now, version }: { tool: Tool | undefined; loading: boolean; now: number; version?: string | null }) {
+export function ToolCard({ tool, loading, now, version, engine }: { tool: Tool | undefined; loading: boolean; now: number; version?: string | null; engine?: CliEngine }) {
   const { params } = useRoute();
   const selected = params.get("agent") === CLAUDE_ID;
   void now;
@@ -80,11 +80,12 @@ export function ToolCard({ tool, loading, now, version }: { tool: Tool | undefin
       <div className="agent-head">
         <PixelAvatar id={CLAUDE_ID} size={56} offline={tool?.state === "idle"} />
         <div className="agent-namebox">
-          <div className="agent-name">Claude Code CLI <span className="tool-tag">{t("views.toolTag")}</span></div>
+          <div className="agent-name">Claude Code CLI <span className="tool-tag">{t(engine ? "views.engineTag" : "views.toolTag")}</span></div>
           <div className="sm secondary">{CLAUDE.role}</div>
           <div className="mono-12 muted">claude -p</div>
         </div>
-        {tool ? <StatusBadge status={toolBadge(tool.state)} title={tool.detail ?? undefined} /> : loading ? null : <StatusBadge status="unknown" />}
+        {engine ? <StatusBadge status={engineBadge(engine.status).status} title={engineTitle(engine)} />
+          : tool ? <StatusBadge status={toolBadge(tool.state)} title={tool.detail ?? undefined} /> : loading ? null : <StatusBadge status="unknown" />}
       </div>
       <div className="row" style={{ flexWrap: "wrap" }}>
         {version
@@ -194,31 +195,34 @@ export function MiniCard({ m, now }: { m: TeamMember; now: number }) {
   );
 }
 
-export function MiniToolCard({ tool, version }: { tool: Tool | undefined; version?: string | null }) {
-  const b = toolBadge(tool?.state);
+export function MiniToolCard({ tool, version, engine }: { tool: Tool | undefined; version?: string | null; engine?: CliEngine }) {
+  // With the engines feed, Claude shows the same status vocabulary as every other CLI engine card.
+  const b = engine ? engineBadge(engine.status).status : toolBadge(tool?.state);
   return (
     <button type="button" className="mini-card" style={{ ["--agent-c" as string]: `var(${CLAUDE.cssVar})` }} onClick={() => openAgent(CLAUDE_ID)}>
       <PixelAvatar id={CLAUDE_ID} size={32} offline={tool?.state === "idle"} />
       <div className="who">
         <span className="name truncate">Claude Code CLI</span>
-        <StatusText status={b} title={tool?.detail ?? undefined} />
+        <StatusText status={b} title={(engine ? engineTitle(engine) : undefined) ?? tool?.detail ?? undefined} />
       </div>
-      <span className="xs muted mini-engine-meta">
-        {version && <span title={t("views.engine.version")}>v{version}</span>}
-        <span>{tool ? t("views.card.procCount", { n: tool.process_count }) : "—"}</span>
+      <span className="xs muted" style={{ alignSelf: "flex-start", whiteSpace: "nowrap" }} title={t("views.engine.version")}>
+        {version ? `v${version}` : "—"}
       </span>
     </button>
   );
 }
 
 // ---- CLI engines (config cli_engines). Colour/glyph come from the API, never hardcoded per engine.
-/** /api/engines status → badge: idle means "installed, no process", offline means "not installed". */
-export function engineBadge(s: EngineStatus): { status: BadgeStatus; label?: string } {
-  if (s === "working") return { status: "running" };
-  if (s === "idle") return { status: "not_running", label: t("views.engine.idle") };
-  if (s === "offline") return { status: "offline", label: t("views.engine.notInstalled") };
+/** /api/engines status → the same badges (and labels) as every other agent: working / idle / offline / unknown.
+ *  "offline" = not installed; that and the scan detail go into the tooltip. */
+export function engineBadge(s: EngineStatus): { status: BadgeStatus } {
+  if (s === "working" || s === "idle" || s === "offline") return { status: s };
   return { status: "unknown" };
 }
+const ENGINE_LABEL: Record<EngineStatus, TKey> = {
+  working: "office.status.working", idle: "office.status.idle", offline: "office.status.offline", unknown: "views.status.unknown",
+};
+const engineTitle = (e: CliEngine) => (e.status === "offline" ? t("views.engine.notInstalled") : e.detail ?? undefined);
 /** Command name only (never the absolute path, which leaks the host layout). */
 const commandOf = (e: CliEngine) => e.bin_path?.split("/").pop() || e.id;
 
@@ -234,11 +238,11 @@ export function MiniEngineCard({ e }: { e: CliEngine }) {
   return (
     // No drawer for engines: clicking goes to the Agents view (CLI engines section).
     <button type="button" className="mini-card" style={{ ["--agent-c" as string]: e.color.dark }}
-      onClick={() => navigate("agents")} aria-label={`${e.name}: ${b.label ?? e.status}`}>
+      onClick={() => navigate("agents")} aria-label={`${e.name}: ${t(ENGINE_LABEL[e.status])}`}>
       <EngineGlyph e={e} size={32} />
       <div className="who">
         <span className="name truncate">{e.name}</span>
-        <StatusText status={b.status} label={b.label} title={e.detail ?? undefined} />
+        <StatusText status={b.status} title={engineTitle(e)} />
       </div>
       <span className="xs muted" style={{ alignSelf: "flex-start", whiteSpace: "nowrap" }} title={t("views.engine.version")}>
         {e.version ? `v${e.version}` : "—"}
@@ -249,7 +253,7 @@ export function MiniEngineCard({ e }: { e: CliEngine }) {
 
 export function EngineCard({ e }: { e: CliEngine }) {
   const b = engineBadge(e.status);
-  const label = b.label ?? t(e.status === "working" ? "views.status.running" : "views.status.unknown");
+  const label = t(ENGINE_LABEL[e.status]);
   return (
     <div className="agent-card" id={`engine-${e.id}`} style={{ ["--agent-c" as string]: e.color.dark, cursor: "default" }}
       aria-label={`${e.name}: ${label}`}>
@@ -259,7 +263,7 @@ export function EngineCard({ e }: { e: CliEngine }) {
           <div className="agent-name truncate" title={e.name}>{e.name} <span className="tool-tag engine-tag">{t("views.engineTag")}</span></div>
           <div className="mono-12 muted">{commandOf(e)}</div>
         </div>
-        <StatusBadge status={b.status} label={b.label} title={e.detail ?? undefined} />
+        <StatusBadge status={b.status} title={engineTitle(e)} />
       </div>
       <div className="row" style={{ flexWrap: "wrap" }}>
         {e.version
