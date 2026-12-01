@@ -246,6 +246,15 @@ a.tile:hover { border-color: var(--border-strong); text-decoration: none; color:
   font-size: 18px; line-height: 1; background: var(--agent-openclaw-subtle); color: var(--agent-openclaw); font-weight: 700;
 }
 .mini-card.oc { cursor: default; }
+/* CLI engines (t_76011d5f): colour comes from the API via --agent-c on the card. */
+.engine-avatar {
+  flex: none; display: grid; place-items: center; border-radius: 6px; font-family: var(--font-mono); font-weight: 700; line-height: 1;
+  color: var(--agent-c); background: color-mix(in srgb, var(--agent-c) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--agent-c) 35%, transparent);
+}
+.agent-card .engine-avatar { border-radius: 10px; }
+.engine-tag { color: var(--agent-c); background: color-mix(in srgb, var(--agent-c) 14%, transparent); }
+.mini-engine-meta { align-self: flex-start; white-space: nowrap; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; }
 
 /* ============ Two-column dashboard ============ */
 .dash-cols { display: grid; grid-template-columns: 7fr 5fr; gap: var(--space-6); }
@@ -656,6 +665,8 @@ table.simple td { padding: 8px; border-bottom: 1px solid var(--border-subtle); }
 .o3d-name { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
 .o3d-name > .truncate { min-width: 0; }
 .o3d-fw { flex: none; font-size: 10px; font-weight: 700; line-height: 14px; padding: 1px 5px; border-radius: 4px; }
+/* Engine badge: bg/colour/border set inline from the API colour; the 1px border replaces 1px of padding. */
+.o3d-fw-engine { padding: 0 4px; border: 1px solid transparent; }
 
 /* Workflow (t_b9f7d656, t_5115c601): animated node diagram (team design spec).
    Each node sets --wf-c / --wf-c-subtle to its agent color vars; arrows are an SVG overlay per stage gap. */

@@ -1,7 +1,7 @@
 // Agent card (spec 5.2), Claude tool card variant, and the compact team-strip card (6.1).
 import { ChevronRight, Clock, Moon } from "lucide-react";
 import { endpoints, useApi } from "../../api/client";
-import type { OpenClawAgent, Tool } from "../../api/types";
+import type { CliEngine, EngineStatus, OpenClawAgent, Tool } from "../../api/types";
 import { officeBadge, toolBadge } from "../../lib/derive";
 import { navigate, setParams, useRoute } from "../../lib/router";
 import type { TeamMember } from "../../lib/team";
@@ -68,7 +68,7 @@ export function AgentCard({ m, now }: { m: TeamMember; now: number }) {
   );
 }
 
-export function ToolCard({ tool, loading, now }: { tool: Tool | undefined; loading: boolean; now: number }) {
+export function ToolCard({ tool, loading, now, version }: { tool: Tool | undefined; loading: boolean; now: number; version?: string | null }) {
   const { params } = useRoute();
   const selected = params.get("agent") === CLAUDE_ID;
   void now;
@@ -87,7 +87,9 @@ export function ToolCard({ tool, loading, now }: { tool: Tool | undefined; loadi
         {tool ? <StatusBadge status={toolBadge(tool.state)} title={tool.detail ?? undefined} /> : loading ? null : <StatusBadge status="unknown" />}
       </div>
       <div className="row" style={{ flexWrap: "wrap" }}>
-        <span className="meta-chip muted" title={t("views.card.versionTitle")}>{t("views.card.versionNa")}</span>
+        {version
+          ? <span className="meta-chip" title={t("views.engine.version")}>v{version}</span>
+          : <span className="meta-chip muted" title={t("views.card.versionTitle")}>{t("views.card.versionNa")}</span>}
         <span className="xs muted">{t("views.card.authNa")}</span>
       </div>
       <div className="agent-stats">
@@ -192,7 +194,7 @@ export function MiniCard({ m, now }: { m: TeamMember; now: number }) {
   );
 }
 
-export function MiniToolCard({ tool }: { tool: Tool | undefined }) {
+export function MiniToolCard({ tool, version }: { tool: Tool | undefined; version?: string | null }) {
   const b = toolBadge(tool?.state);
   return (
     <button type="button" className="mini-card" style={{ ["--agent-c" as string]: `var(${CLAUDE.cssVar})` }} onClick={() => openAgent(CLAUDE_ID)}>
@@ -201,9 +203,77 @@ export function MiniToolCard({ tool }: { tool: Tool | undefined }) {
         <span className="name truncate">Claude Code CLI</span>
         <StatusText status={b} title={tool?.detail ?? undefined} />
       </div>
-      <span className="xs muted" style={{ alignSelf: "flex-start", whiteSpace: "nowrap" }}>
-        {tool ? t("views.card.procCount", { n: tool.process_count }) : "—"}
+      <span className="xs muted mini-engine-meta">
+        {version && <span title={t("views.engine.version")}>v{version}</span>}
+        <span>{tool ? t("views.card.procCount", { n: tool.process_count }) : "—"}</span>
       </span>
     </button>
+  );
+}
+
+// ---- CLI engines (config cli_engines). Colour/glyph come from the API, never hardcoded per engine.
+/** /api/engines status → badge: idle means "installed, no process", offline means "not installed". */
+export function engineBadge(s: EngineStatus): { status: BadgeStatus; label?: string } {
+  if (s === "working") return { status: "running" };
+  if (s === "idle") return { status: "not_running", label: t("views.engine.idle") };
+  if (s === "offline") return { status: "offline", label: t("views.engine.notInstalled") };
+  return { status: "unknown" };
+}
+/** Command name only (never the absolute path, which leaks the host layout). */
+const commandOf = (e: CliEngine) => e.bin_path?.split("/").pop() || e.id;
+
+export function EngineGlyph({ e, size }: { e: CliEngine; size: number }) {
+  return (
+    <span className="engine-avatar" aria-hidden="true"
+      style={{ width: size, height: size, fontSize: Math.round(size * (e.glyph.length > 2 ? 0.3 : 0.4)) }}>{e.glyph}</span>
+  );
+}
+
+export function MiniEngineCard({ e }: { e: CliEngine }) {
+  const b = engineBadge(e.status);
+  return (
+    // No drawer for engines: clicking goes to the Agents view (CLI engines section).
+    <button type="button" className="mini-card" style={{ ["--agent-c" as string]: e.color.dark }}
+      onClick={() => navigate("agents")} aria-label={`${e.name}: ${b.label ?? e.status}`}>
+      <EngineGlyph e={e} size={32} />
+      <div className="who">
+        <span className="name truncate">{e.name}</span>
+        <StatusText status={b.status} label={b.label} title={e.detail ?? undefined} />
+      </div>
+      <span className="xs muted" style={{ alignSelf: "flex-start", whiteSpace: "nowrap" }} title={t("views.engine.version")}>
+        {e.version ? `v${e.version}` : "—"}
+      </span>
+    </button>
+  );
+}
+
+export function EngineCard({ e }: { e: CliEngine }) {
+  const b = engineBadge(e.status);
+  const label = b.label ?? t(e.status === "working" ? "views.status.running" : "views.status.unknown");
+  return (
+    <div className="agent-card" id={`engine-${e.id}`} style={{ ["--agent-c" as string]: e.color.dark, cursor: "default" }}
+      aria-label={`${e.name}: ${label}`}>
+      <div className="agent-head">
+        <EngineGlyph e={e} size={56} />
+        <div className="agent-namebox">
+          <div className="agent-name truncate" title={e.name}>{e.name} <span className="tool-tag engine-tag">{t("views.engineTag")}</span></div>
+          <div className="mono-12 muted">{commandOf(e)}</div>
+        </div>
+        <StatusBadge status={b.status} label={b.label} title={e.detail ?? undefined} />
+      </div>
+      <div className="row" style={{ flexWrap: "wrap" }}>
+        {e.version
+          ? <span className="meta-chip" title={t("views.engine.version")}>v{e.version}</span>
+          : <span className="meta-chip muted" title={t("views.engine.version")}>—</span>}
+      </div>
+      <div className="agent-stats">
+        <Stat v={e.process_count} l={t("views.livePs")} />
+        <Stat v={e.pids.length ? e.pids.slice(0, 2).join(", ") + (e.pids.length > 2 ? "…" : "") : "—"} l={t("views.pids")} />
+        <Stat v={label} l={t("views.engine.status")} />
+      </div>
+      <div className="agent-foot">
+        <span className="truncate" title={e.detail ?? undefined}>{e.detail ?? "—"}</span>
+      </div>
+    </div>
   );
 }

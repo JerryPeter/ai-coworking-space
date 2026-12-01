@@ -5,7 +5,7 @@ import {
 import { useMemo, useState } from "react";
 import { endpoints, refetch, useApi } from "../api/client";
 import type { CronJob } from "../api/types";
-import { MiniCard, MiniToolCard } from "../components/agents/AgentCard";
+import { MiniCard, MiniEngineCard, MiniToolCard } from "../components/agents/AgentCard";
 import { CronRows } from "../components/CronList";
 import { TimelineItem } from "../components/Timeline";
 import { EmptyState, ErrorPanel, RelTime, Skeleton } from "../components/ui/States";
@@ -18,12 +18,13 @@ import { color, identity } from "../theme/agents";
 import { t, type TKey } from "../i18n";
 
 const ALERTS_KEY = "mc.alerts.collapsed";
-type TeamFilter = "all" | "hermes" | "openclaw";
+type TeamFilter = "all" | "hermes" | "openclaw" | "cli";
 // Product names stay literal; only "all" is a translatable word (translated at render).
 const TEAM_FILTERS: { key: TeamFilter; label: string | null; labelKey?: TKey }[] = [
   { key: "all", label: null, labelKey: "views.dashboard.filterAll" },
   { key: "hermes", label: "Hermes" },
   { key: "openclaw", label: "OpenClaw" },
+  { key: "cli", label: null, labelKey: "views.dashboard.filterCli" },
 ];
 const FEED_ITEMS = 5;
 
@@ -31,10 +32,14 @@ export default function Dashboard() {
   const team = useTeam();
   const summary = useApi(endpoints.summary, 30_000);
   const runs = useApi(endpoints.cronRuns, 30_000);
+  const engines = useApi(endpoints.engines, 15_000);
   const now = useNow(10_000);
   const [filter, setFilter] = useState<TeamFilter>("all");
-  const showHermes = filter !== "openclaw";
-  const showOpenclaw = filter !== "hermes";
+  const showHermes = filter === "all" || filter === "hermes";
+  const showOpenclaw = filter === "all" || filter === "openclaw";
+  const showCli = filter === "all" || filter === "cli";
+  const engineList = engines.data?.engines ?? [];
+  const claudeVersion = engineList.find((e) => e.builtin === "claude")?.version ?? null;
   const jobs = team.jobs.data?.jobs;
   const health = cronHealth(jobs);
 
@@ -80,10 +85,11 @@ export default function Dashboard() {
               {filter === "openclaw" && team.openclawMembers.length === 0 && (
                 <div className="team-strip-empty">{t("views.dashboard.noOpenclawAgents")}</div>
               )}
-              {showHermes && (
+              {showCli && (
                 <>
-                  <div className="team-divider"><span className="eyebrow">{t("views.dashboard.tools")}</span></div>
-                  <MiniToolCard tool={team.tool} />
+                  <div className="team-divider"><span className="eyebrow">{t("views.dashboard.cliEngines")}</span></div>
+                  <MiniToolCard tool={team.tool} version={claudeVersion} />
+                  {engineList.filter((e) => e.builtin !== "claude").map((e) => <MiniEngineCard key={e.id} e={e} />)}
                 </>
               )}
             </div>

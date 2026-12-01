@@ -1,9 +1,9 @@
-// Agents roster (spec 6.2): Hermes → tool card → OpenClaw; each group sorted by status, then name (t_f8e0064a).
+// Agents roster (spec 6.2): Hermes → OpenClaw → CLI engines (Claude tool card + /api/engines); each agent group sorted by status, then name (t_f8e0064a).
 // No filter UI: every agent is always listed (filters removed on request).
 import type { ReactNode } from "react";
 import { endpoints, refetch, useApi } from "../api/client";
 import type { OpenClawAgent } from "../api/types";
-import { AgentCard, OpenClawCard, ToolCard } from "../components/agents/AgentCard";
+import { AgentCard, EngineCard, OpenClawCard, ToolCard } from "../components/agents/AgentCard";
 import { ErrorPanel, Skeleton } from "../components/ui/States";
 import { usePageSubtitle } from "../lib/subtitle";
 import { hermesStatus, openclawStatus, STATUS_RANK, useTeam, type AgentStatus, type TeamMember } from "../lib/team";
@@ -32,6 +32,9 @@ export default function Agents() {
   const team = useTeam();
   const now = useNow(10_000);
   const oc = useApi(endpoints.openclaw, 30_000);
+  const engines = useApi(endpoints.engines, 15_000);
+  const engineList = engines.data?.engines ?? [];
+  const claudeVersion = engineList.find((e) => e.builtin === "claude")?.version ?? null;
   const n = team.members.length;
   usePageSubtitle(team.agents.data ? t(n === 1 ? "views.agents.subtitleOne" : "views.agents.subtitleOther", { n }) : null);
 
@@ -55,7 +58,6 @@ export default function Agents() {
           {hermesLoading
             ? [0, 1, 2, 3].map((i) => <Skeleton key={i} h={232} r={12} />)
             : hermes.map((r) => <WithFramework key={r.key} fw="hermes"><AgentCard m={r.m!} now={now} /></WithFramework>)}
-          <WithFramework fw="hermes"><ToolCard tool={team.tool} loading={team.tools.loading} now={now} /></WithFramework>
         </div>
       )}
       <section className="openclaw-team" aria-label={t("views.openclawTeam")} style={{ marginTop: "var(--space-6)" }}>
@@ -72,6 +74,20 @@ export default function Agents() {
           </div>
         )}
         {oc.data && !oc.data.available && <div className="sm muted">{t("views.agents.ocUnavailable", { error: oc.data.error })}</div>}
+      </section>
+      <section className="cli-engines" aria-label={t("views.agents.cliEngines")} style={{ marginTop: "var(--space-6)" }}>
+        <hr style={{ border: 0, borderTop: "1px solid var(--border-default)", margin: "0 0 var(--space-4)" }} />
+        <h2 style={{ margin: 0, fontSize: "var(--text-lg)", fontWeight: 600 }}>{t("views.agents.cliEngines")}</h2>
+        <div className="xs muted" style={{ margin: "4px 0 var(--space-4)" }}>{t("views.agents.cliEnginesSource")}</div>
+        <div className="agent-grid">
+          <ToolCard tool={team.tool} loading={team.tools.loading} now={now} version={claudeVersion} />
+          {engines.data
+            ? engineList.filter((e) => e.builtin !== "claude").map((e) => <EngineCard key={e.id} e={e} />)
+            : !engines.error && [0, 1].map((i) => <Skeleton key={i} h={232} r={12} />)}
+        </div>
+        {engines.error && !engines.data && (
+          <ErrorPanel what={t("views.agents.cliEngines")} error={engines.error} onRetry={() => void refetch(endpoints.engines)} />
+        )}
       </section>
     </>
   );
