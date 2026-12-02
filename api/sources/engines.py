@@ -9,7 +9,9 @@ Per engine:
              often lacks).
   version    the ONLY execution of an engine: `<bin> --version` (allowlisted args, see team.py), no
              shell, stdin closed, minimal allowlisted environment (probe_env: never the service's
-             token or any other variable from .env), 5 s watchdog that kills the whole process group,
+             token or any other variable from .env; telemetry/update checks switched off), cwd =
+             HOME (probe_cwd, never the service directory), 5 s watchdog that kills the whole process group,
+             at most OUTPUT_CAP bytes ever read from the pipe, child always reaped and pipe closed,
              output parsed to a version number. Cached per (path, mtime) for VERSION_TTL, failures too.
              Only the authenticated GET /api/engines probes; the public feed never runs anything.
   status     working  a live process matches (one pass over /proc/*/cmdline, argv elements only)
@@ -25,6 +27,7 @@ Never pass on: this service's environment (API token, .env values); see probe_en
 """
 import os
 import re
+import select
 import shutil
 import signal
 import subprocess
@@ -36,7 +39,7 @@ from api.sources import claude_tool, opencode, team
 
 VERSION_TTL = 600.0       # seconds a probed version (or a failed probe) is reused
 VERSION_TIMEOUT = 5.0     # seconds before the version probe's process group is killed
-OUTPUT_CAP = 200          # bytes of probe output that are parsed at all (the rest is discarded)
+OUTPUT_CAP = 200          # bytes of probe output that are ever read (the probe is killed after that)
 EXTRA_DIRS = ("~/.local/bin", "~/.npm-global/bin")
 RUNTIMES = {"node", "nodejs", "bun", "deno"}
 # Never count these processes (our own version probe, help screens).
@@ -46,7 +49,17 @@ STATUSES = ("working", "idle", "offline", "unknown")
 # LANG/LC_ALL: output encoding, TMPDIR: scratch files), PATH rebuilt by search_path(), plus fixed values.
 # Nothing else is ever inherited, so the API token and every other .env value stay in this process.
 PROBE_ENV_PASS = ("HOME", "LANG", "LC_ALL", "TMPDIR")
-PROBE_ENV_FIXED = {"TERM": "dumb", "NO_COLOR": "1", "CI": "1"}
+# Telemetry / update-check switches (R-4, documented by each vendor, ignored by the others): a bare
+# `commandcode --version` otherwise posts a device fingerprint to its backend; DO_NOT_TRACK=1 is the
+# one verified to bring that to zero connections, the rest are defence in depth.
+PROBE_ENV_FIXED = {
+    "TERM": "dumb", "NO_COLOR": "1", "CI": "1",
+    "DO_NOT_TRACK": "1",                                  # commandcode, claude
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",      # claude: autoupdate, telemetry, error reports
+    "OPENCODE_DISABLE_AUTOUPDATE": "1",                   # opencode
+    "AGY_CLI_DISABLE_AUTO_UPDATE": "true",                # agy
+    "CMD_LOCAL_ONLY": "1",                                # commandcode: no backend traffic at all
+}
 PROBE_ENV_KEYS = frozenset((*PROBE_ENV_PASS, "PATH", *PROBE_ENV_FIXED))
 
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
@@ -73,6 +86,13 @@ def probe_env(source=None) -> dict[str, str]:
     return env
 
 
+def probe_cwd(env: dict[str, str]) -> str:
+    """Working directory of the version probe: the probe's HOME, never this service's directory (a CLI
+    started inside the dashboard repo would read its git context). "/" when HOME is unset or missing."""
+    home = env.get("HOME", "")
+    return home if os.path.isabs(home) and os.path.isdir(home) else "/"
+
+
 def resolve_bin(binv: str, path_env: str | None = None) -> str | None:
     """Absolute path of an executable file for `bin`, or None (not installed)."""
     if "/" in binv or binv.startswith("~"):
@@ -91,29 +111,63 @@ def parse_version(text: str) -> str | None:
     return None
 
 
+def _read_capped(fd: int, cap: int, deadline: float) -> tuple[bytes, bool]:
+    """Read at most `cap` bytes from `fd` until EOF, the cap, or `deadline` (monotonic).
+    Returns (data, timed_out). Never buffers more than `cap` bytes (R-1)."""
+    buf = bytearray()
+    poller = select.poll()
+    poller.register(fd, select.POLLIN | select.POLLHUP | select.POLLERR)
+    while len(buf) < cap:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            return bytes(buf), True
+        if not poller.poll(left * 1000):
+            continue  # loop re-checks the deadline
+        chunk = os.read(fd, cap - len(buf))
+        if not chunk:  # EOF: every writer (the whole group) closed the pipe
+            break
+        buf += chunk
+    return bytes(buf), False
+
+
+def _reap(p: subprocess.Popen) -> None:
+    """Kill what is left of the probe's process group, close the pipe and reap the child (R-2).
+    killpg runs before the reap, while the unreaped leader still holds the pid, so the group id can't
+    have been reused by an unrelated process. Also kills background grandchildren of a probe that exited."""
+    try:
+        os.killpg(p.pid, signal.SIGKILL)
+    except OSError:
+        pass  # group already gone
+    if p.stdout is not None:
+        p.stdout.close()
+    try:
+        p.wait(timeout=1)
+    except subprocess.TimeoutExpired:  # uninterruptible (D state): reap it in the background
+        threading.Thread(target=p.wait, daemon=True).start()
+
+
 def run_version(path: str, args: list[str], timeout: float | None = None) -> str | None:
-    """Run `<path> <args>` (no shell, own process group, stdin closed, allowlisted env only);
-    kill the group on timeout."""
+    """Run `<path> <args>` (no shell, own process group, stdin closed, allowlisted env only).
+    Reads at most OUTPUT_CAP bytes while the probe runs; on timeout, cap or any error the group is killed,
+    the pipe closed and the child reaped (no zombie, no open fd). Timeout -> None."""
     timeout = VERSION_TIMEOUT if timeout is None else timeout
     env = probe_env()
     try:
         p = subprocess.Popen([path, *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                             stderr=subprocess.STDOUT, start_new_session=True, close_fds=True, env=env)
+                             stderr=subprocess.STDOUT, start_new_session=True, close_fds=True, env=env,
+                             cwd=probe_cwd(env))
     except OSError:
         return None
     try:
-        out, _ = p.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        try:
-            os.killpg(p.pid, signal.SIGKILL)
-        except OSError:
-            pass
-        try:
-            p.communicate(timeout=1)
-        except subprocess.TimeoutExpired:  # a grandchild escaped the group and holds the pipe
-            p.kill()
+        assert p.stdout is not None  # stdout=PIPE
+        out, timed_out = _read_capped(p.stdout.fileno(), OUTPUT_CAP, time.monotonic() + timeout)
+    except OSError:
         return None
-    return parse_version(out[:OUTPUT_CAP].decode("utf-8", "replace"))
+    finally:
+        _reap(p)
+    if timed_out:
+        return None
+    return parse_version(out.decode("utf-8", "replace"))
 
 
 def version_of(path: str, args: list[str], now: float | None = None,

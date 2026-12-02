@@ -83,6 +83,25 @@ check("env: no token/key/secret/MISSION_CONTROL/CONTROL_CENTER key",
                                                          "MISSION_CONTROL", "CONTROL_CENTER"))], [])
 check("env: no sentinel value", [v for v in penv.values() if "SENTINEL" in v], [])
 check("env: fixed values", (penv["TERM"], penv["NO_COLOR"], penv["CI"]), ("dumb", "1", "1"))
+# R-4: telemetry / update-check switches (verified with strace: DO_NOT_TRACK=1 -> 0 connects for commandcode)
+check("env: exact allowlist", sorted(engines.PROBE_ENV_KEYS), sorted([
+    "HOME", "LANG", "LC_ALL", "TMPDIR", "PATH", "TERM", "NO_COLOR", "CI", "DO_NOT_TRACK",
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "OPENCODE_DISABLE_AUTOUPDATE", "AGY_CLI_DISABLE_AUTO_UPDATE",
+    "CMD_LOCAL_ONLY"]))
+check("env R-4: telemetry/update switches set",
+      {k: penv.get(k) for k in ("DO_NOT_TRACK", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
+                                "OPENCODE_DISABLE_AUTOUPDATE", "AGY_CLI_DISABLE_AUTO_UPDATE", "CMD_LOCAL_ONLY")},
+      {"DO_NOT_TRACK": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "OPENCODE_DISABLE_AUTOUPDATE": "1",
+       "AGY_CLI_DISABLE_AUTO_UPDATE": "true", "CMD_LOCAL_ONLY": "1"})
+check("env R-4: undocumented COMMANDCODE_SKIP_UPDATES not set", "COMMANDCODE_SKIP_UPDATES" in penv, False)
+check("env R-4: fixed values win over the source", engines.probe_env({"DO_NOT_TRACK": "0", "HOME": "/h"})["DO_NOT_TRACK"],
+      "1")
+# R-4: probe cwd = HOME, never the service directory
+with tempfile.TemporaryDirectory() as _h:
+    check("cwd: HOME when it is an existing absolute dir", engines.probe_cwd({"HOME": _h}), _h)
+check("cwd: HOME unset -> /", engines.probe_cwd({}), "/")
+check("cwd: HOME relative -> /", engines.probe_cwd({"HOME": "rel/dir"}), "/")
+check("cwd: HOME missing -> /", engines.probe_cwd({"HOME": "/nonexistent/SENTINEL-home"}), "/")
 check("env: HOME/LANG/TMPDIR passed, LC_ALL absent when unset",
       (penv.get("HOME"), penv.get("LANG"), penv.get("TMPDIR"), "LC_ALL" in penv), ("/home/u", "C.UTF-8", "/tmp/x", False))
 check("env: PATH keeps ours + user install dirs",
@@ -92,19 +111,22 @@ check("env: PATH keeps ours + user install dirs",
 
 # The env the runner really hands to Popen (sentinels set in os.environ, Popen captured, nothing executed)
 seen_env: dict = {}
+seen_kw: dict = {}
 
 
 class _FakePopen:
     def __init__(self, argv, **kw):
         seen_env.update(kw.get("env") or {"<inherited>": "1"})
-        self.pid = 0
-
-    def communicate(self, timeout=None):
-        return b"fake 1.0.0\n", b""
+        seen_kw.update(kw)
+        raise OSError("fake Popen: nothing is executed")
 
 
 with patch.dict(os.environ, SENTINELS), patch.object(engines.subprocess, "Popen", _FakePopen):
     engines.run_version("/nonexistent/fake", ["--version"])
+check("runner cwd: probe's HOME (never the service directory)",
+      seen_kw.get("cwd"), engines.probe_cwd(seen_env))
+check("runner cwd: not the service/repo directory",
+      seen_kw.get("cwd") not in (None, str(Path(__file__).resolve().parents[1])), True)
 check("runner env: explicit env passed (never inherited)", "<inherited>" in seen_env, False)
 check("runner env: keys subset of allowlist", sorted(set(seen_env) - engines.PROBE_ENV_KEYS), [])
 check("runner env: no sentinel name or value", [k for k, v in seen_env.items() if k in SENTINELS or "SENTINEL" in v], [])
@@ -205,6 +227,129 @@ with tempfile.TemporaryDirectory() as d:
     with patch.dict(os.environ, SENTINELS):
         check("env e2e: child process sees no token/.env variable",
               engines.run_version(str(bindir / "envcli"), ["--version"]), "1.0.0")
+    # R-4 end to end: the real child runs in HOME with the telemetry switches set
+    stub_bin(bindir, "cwdcli", 'if [ "$(pwd -P)" = "$(cd "$HOME" && pwd -P)" ] && [ "$DO_NOT_TRACK" = 1 ] '
+                               '&& [ "$CMD_LOCAL_ONLY" = 1 ]; then echo "ok 2.0.0"; else echo "bad 6.6.6"; fi')
+    home = d / "home"
+    home.mkdir()
+    engines.clear_cache()
+    with patch.dict(os.environ, {"HOME": str(home)}):
+        check("cwd e2e: child runs in HOME with DO_NOT_TRACK/CMD_LOCAL_ONLY",
+              engines.run_version(str(bindir / "cwdcli"), ["--version"]), "2.0.0")
+
+    # R-1 / R-2: bounded reads, no zombie, no leftover group member, no open pipe -- on every exit path
+    import resource
+    _RealPopen = engines.subprocess.Popen
+    started: list = []
+
+    class _RecPopen(_RealPopen):
+        def __init__(self, *a, **kw):
+            super().__init__(*a, **kw)
+            started.append(self)
+
+    def group_members(pgid: int) -> list[int]:
+        out = []
+        for e in os.listdir("/proc"):
+            if e.isdigit():
+                try:
+                    st = Path(f"/proc/{e}/stat").read_text()
+                except OSError:
+                    continue
+                if int(st.rpartition(")")[2].split()[2]) == pgid:
+                    out.append(int(e))
+        return out
+
+    def reaped(pid: int) -> bool:
+        try:
+            os.waitpid(pid, os.WNOHANG)
+        except ChildProcessError:
+            return not Path(f"/proc/{pid}").exists() or "(Z)" not in Path(f"/proc/{pid}/stat").read_text()
+        return False  # still our unreaped child
+
+    def probe(name: str, script: str, timeout: float = 1.0, fail=None):
+        """(result | exception, seconds, Popen, bytes read, fd delta) of one real probe run.
+        `fail`: exception raised by the pipe reader after the child started (exception path)."""
+        stub_bin(bindir, name, script)
+        started.clear()
+        nread = [0]
+        real_read = os.read
+
+        def counting_read(fd, n):
+            data = real_read(fd, n)
+            nread[0] += len(data)
+            return data
+
+        def failing_reader(*a, **kw):
+            raise fail or RuntimeError("unreachable")
+        fds0 = len(os.listdir("/proc/self/fd"))
+        t0 = time.monotonic()
+        with patch.object(engines.subprocess, "Popen", _RecPopen), \
+                patch.object(engines.os, "read", counting_read), \
+                patch.object(engines, "_read_capped", failing_reader if fail else engines._read_capped):
+            try:
+                r = engines.run_version(str(bindir / name), ["--version"], timeout=timeout)
+            except Exception as exc:  # noqa: BLE001 (the exception path is under test)
+                r = exc
+        took = time.monotonic() - t0
+        time.sleep(0.2)  # SIGKILLed group members disappear asynchronously
+        return r, took, started[0], nread[0], len(os.listdir("/proc/self/fd")) - fds0
+
+    def no_leftovers(label: str, p) -> None:
+        check(f"{label}: child reaped (no zombie, waitpid ECHILD)", (reaped(p.pid), p.returncode is not None),
+              (True, True))
+        check(f"{label}: no process left in the probe's group", group_members(p.pid), [])
+        check(f"{label}: pipe closed, no fd leaked", p.stdout.closed, True)
+
+    # huge output: 50 MB after the version line, and an endless writer
+    rss0 = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    r, took, p, nread, dfd = probe("hugecli", 'echo "huge 5.6.7"; head -c 50000000 /dev/zero | tr "\\0" x')
+    rss1 = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    check("R-1 huge output: version parsed", r, "5.6.7")
+    check("R-1 huge output: at most OUTPUT_CAP bytes read", nread <= engines.OUTPUT_CAP, True)
+    check("R-1 huge output: peak RSS grew < 10 MB (50 MB written)", rss1 - rss0 < 10 * 1024, True)
+    check("R-1 huge output: stops at the cap, not at the timeout", took < 1.0, True)
+    check("R-1 huge output: fd count unchanged", dfd, 0)
+    no_leftovers("R-2 huge output", p)
+    r, took, p, nread, dfd = probe("yescli", 'yes "endless 8.1.0"', timeout=3.0)
+    check("R-1 endless output: version parsed, bounded read, fast",
+          (r, nread <= engines.OUTPUT_CAP, took < 3.0, dfd), ("8.1.0", True, True, 0))
+    no_leftovers("R-2 endless output", p)
+
+    # hang: leader and a background grandchild both sleep -> timeout kills the whole group
+    r, took, p, nread, dfd = probe("hangcli", "sleep 30 & sleep 30; echo 9.9.9", timeout=1.0)
+    check("R-2 hang: timeout -> None within bound", (r, took < 2.5), (None, True))
+    check("R-2 hang: fd count unchanged", dfd, 0)
+    no_leftovers("R-2 hang", p)
+
+    # killed by a signal (no output after the kill), with a grandchild still in the group
+    r, took, p, nread, dfd = probe("sigcli", 'echo "sig 4.4.4"; sleep 30 & kill -9 $$', timeout=1.0)
+    check("R-2 signal: leader died by SIGKILL", p.returncode, -9)
+    check("R-2 signal: fd count unchanged", dfd, 0)
+    no_leftovers("R-2 signal", p)
+
+    # a grandchild escapes the group (setsid) and keeps the pipe open: the leader is still reaped and our
+    # end of the pipe closed (the old code's fallback p.kill() never waited -> zombie)
+    r, took, p, nread, dfd = probe("escapecli", "setsid sleep 37 & sleep 30", timeout=1.0)
+    check("R-2 escaped grandchild: timeout -> None, bounded", (r, took < 3.5), (None, True))
+    check("R-2 escaped grandchild: fd count unchanged", dfd, 0)
+    check("R-2 escaped grandchild: leader reaped (no zombie)", (reaped(p.pid), p.returncode is not None),
+          (True, True))
+    check("R-2 escaped grandchild: pipe closed", p.stdout.closed, True)
+    for _pid, _argv in engines.read_procs() or []:  # clean up the escaped test process
+        if _argv == ["sleep", "37"]:
+            try:
+                os.kill(_pid, 9)
+            except OSError:
+                pass
+
+    # exception while reading: still killed, reaped and closed; the error propagates
+    r, took, p, nread, dfd = probe("boomcli", "sleep 30", timeout=3.0, fail=RuntimeError("read failed"))
+    check("R-2 exception: error propagates, no 3 s wait", (type(r).__name__, took < 2.0), ("RuntimeError", True))
+    check("R-2 exception: fd count unchanged", dfd, 0)
+    no_leftovers("R-2 exception", p)
+    r, took, p, nread, dfd = probe("oserrcli", "sleep 30", timeout=3.0, fail=OSError("EIO"))
+    check("R-2 OSError while reading -> None", r, None)
+    no_leftovers("R-2 OSError", p)
     # unreadable /proc
     res2 = engines.detect(confs[:1], proc_root=d / "no-proc", path_env=str(bindir))
     check("detect: unreadable /proc -> unknown", (res2[0]["status"], res2[0]["detail_code"]),
