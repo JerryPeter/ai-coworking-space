@@ -283,6 +283,68 @@ export interface UsageSummary {
   source: string;
 }
 
+// GET /api/usage/cli?days=N (api/sources/cli_usage.py). Local CLI engine usage; total_tokens = input + output.
+export interface CliUsageCounters {
+  sessions: number;
+  messages: number;
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  cost_usd: number | null;
+}
+export type CliUsageModelRow = Omit<CliUsageCounters, "sessions"> & { model: string | null; provider: string | null };
+export interface CliUsageAccount {
+  plan: string | null;
+  billing: string | null;
+  seat_tier: string | null;
+  org: string | null;
+  email_masked: string | null;
+}
+export interface CliUsageEngine {
+  id: string;
+  name: string;
+  color: { dark: string; light: string };
+  glyph: string;
+  shape: EngineShape;
+  builtin: null | "claude" | "opencode";
+  /** false = not a registry CLI engine (e.g. OpenClaw); its status is always "unknown". */
+  registry: boolean;
+  installed: boolean;
+  version: string | null;
+  status: EngineStatus;
+  detail_code: string | null;
+  source: string | null;
+  model: string | null;
+  provider: string | null;
+  models: string[];
+  account: CliUsageAccount | null;
+  tokens_available: boolean;
+  available: boolean;
+  reason_code: string | null;
+  reason: string | null;
+  window: CliUsageCounters;
+  cost_kind: "reported" | "estimate" | null;
+  cost_note_code: string | null;
+  activity: { conversations: number; steps: number | null } | null;
+  last_used_at: string | null;
+  daily: { date: string; total_tokens: number; messages: number }[];
+  by_model: CliUsageModelRow[];
+  truncated: boolean;
+  skipped_lines: number;
+}
+export interface CliUsage {
+  generated_at: string;
+  timezone: string | null;
+  window_days: number;
+  totals: Omit<CliUsageCounters, "cost_usd"> & { cost_usd: number | null; cost_engines: string[] };
+  daily: { date: string; total_tokens: number; by_engine: Record<string, number> }[];
+  by_model: (CliUsageModelRow & { engine: string })[];
+  engines: CliUsageEngine[];
+  source: string;
+}
+
 // GET /api/usage/limits (api/sources/usage.py get_limits). Account-level rate-limit windows,
 // NOT token totals — Claude via `hermes usage --json` (OAuth usage API); OpenCode has no
 // readable limit data so it always reports unavailable.

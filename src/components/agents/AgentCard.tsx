@@ -227,7 +227,7 @@ const engineTitle = (e: CliEngine) => (e.status === "offline" ? t("views.engine.
 /** Command name only (never the absolute path, which leaks the host layout). */
 const commandOf = (e: CliEngine) => e.bin_path?.split("/").pop() || e.id;
 
-export function EngineGlyph({ e, size }: { e: CliEngine; size: number }) {
+export function EngineGlyph({ e, size }: { e: Pick<CliEngine, "glyph">; size: number }) {
   return (
     <span className="engine-avatar" aria-hidden="true"
       style={{ width: size, height: size, fontSize: Math.round(size * (e.glyph.length > 2 ? 0.3 : 0.4)) }}>{e.glyph}</span>

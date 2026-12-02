@@ -1,14 +1,16 @@
-// Token Monitor (t_4c63386c): Hermes token/cost usage from every profile's state.db + OpenCode status.
-// Data: GET /api/usage/summary?days=30 (api/sources/usage.py) and GET /api/agents/tools (OpenCode state).
+// Token Monitor (t_4c63386c): Hermes token/cost usage from every profile's state.db + local CLI engine usage.
+// Data: GET /api/usage/summary?days=30 (api/sources/usage.py) and GET /api/usage/cli?days=30
+// (api/sources/cli_usage.py: per-engine cards, daily chart by engine, per-model table; t_8e7d1ef2).
 // total tokens = input + output; cache read/write tokens are shown as context, never added in.
 // Limit panel (t_dfd5eafd): GET /api/usage/limits — account-level rate-limit windows (NOT token
 // totals) from `hermes usage --json`. (t_25361e25: OpenCode limit card removed — no readable data.)
-import { Coins, MessageSquare, Zap } from "lucide-react";
+import { Clock, Coins, MessageSquare, Zap } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { endpoints, refetch, useApi } from "../api/client";
-import type { ToolState, UsageBucket, UsageLimitWindow } from "../api/types";
-import { EmptyState, ErrorPanel, Skeleton } from "../components/ui/States";
-import { StatusBadge, type BadgeStatus } from "../components/ui/StatusBadge";
+import type { CliUsage, CliUsageEngine, UsageBucket, UsageLimitWindow } from "../api/types";
+import { EngineGlyph, engineBadge } from "../components/agents/AgentCard";
+import { EmptyState, ErrorPanel, RelTime, Skeleton } from "../components/ui/States";
+import { StatusBadge } from "../components/ui/StatusBadge";
 import { hasKey, t } from "../i18n";
 import { usePageSubtitle } from "../lib/subtitle";
 import { color, identity } from "../theme/agents";
@@ -182,13 +184,252 @@ function UsageTable({ rows, head, renderName }: { rows: Row[]; head: string; ren
   );
 }
 
-const TOOL_BADGE: Record<ToolState, BadgeStatus> = {
-  working: "working", idle: "idle", standby: "idle", offline: "offline", unknown: "unknown",
-};
+// ---- CLI agents (t_8e7d1ef2): GET /api/usage/cli. Colour/glyph come from the API (same as Dashboard engines).
+const sumIso = (a: string | null) => (a ? Date.parse(a) : 0);
+// agent-grid's 340px minimum overflows the narrow mobile content column; clamp it to the column width.
+const CLI_GRID = { gridTemplateColumns: "repeat(auto-fill, minmax(min(340px, 100%), 1fr))" };
+
+function UStat({ v, l, title, small }: { v: ReactNode; l: string; title?: string; small?: boolean }) {
+  const na = v == null;
+  return (
+    <div className="agent-stat" title={title} style={{ minWidth: 0 }}>
+      <div className={`v${na ? " na" : ""}`} style={small && !na ? { fontSize: "var(--text-sm)", overflowWrap: "anywhere" } : undefined}>{na ? t("views.na") : v}</div>
+      <div className="l">{l}</div>
+    </div>
+  );
+}
+
+function CliTiles({ data, loading }: { data?: CliUsage; loading: boolean }) {
+  const tot = data?.totals;
+  const engines = data?.engines ?? [];
+  const costIds = tot?.cost_engines ?? [];
+  const costEng = engines.filter((e) => costIds.includes(e.id));
+  const noCost = engines.filter((e) => !costIds.includes(e.id));
+  const estimates = costEng.filter((e) => e.cost_kind === "estimate" && e.window.cost_usd != null);
+  const last = engines.filter((e) => e.last_used_at).sort((a, b) => sumIso(b.last_used_at) - sumIso(a.last_used_at))[0];
+  const sk = <Skeleton w={80} h={28} />;
+  return (
+    <div className="tiles tm-tiles">
+      <div className="card tile">
+        <div className="tile-label-row">{t("insights.cli.totalTokens", { days: data?.window_days ?? 30 })} <Zap size={16} /></div>
+        {loading ? sk : <div className="tile-num" title={tot ? t("insights.tokens.tokenCountTitle", { n: nf.format(tot.total_tokens) }) : undefined}>{tot ? fmtTokens(tot.total_tokens) : "—"}</div>}
+        {tot && <div className="tile-ctx">{t("insights.tokens.inOut", { in: fmtTokens(tot.input_tokens), out: fmtTokens(tot.output_tokens) })}</div>}
+        {tot && <div className="tile-ctx" title={t("insights.tokens.tileCacheTitle")}>{t("insights.tokens.tileCache", { read: fmtTokens(tot.cache_read_tokens), write: fmtTokens(tot.cache_write_tokens) })}</div>}
+      </div>
+      <div className="card tile">
+        <div className="tile-label-row">{t("insights.cli.sessionsMessages")} <MessageSquare size={16} /></div>
+        {loading ? sk : <div className="tile-num">{tot ? nf.format(tot.sessions) : "—"}</div>}
+        {tot && <div className="tile-ctx">{t("insights.cli.messagesCtx", { n: nf.format(tot.messages) })}</div>}
+      </div>
+      <div className="card tile">
+        <div className="tile-label-row">{t("insights.cli.costAvailable")} <Coins size={16} /></div>
+        {loading ? sk : <div className="tile-num">{tot?.cost_usd != null ? fmtUsd(tot.cost_usd) : "—"}</div>}
+        {costEng.length > 0 && (
+          <div className="tile-ctx row" style={{ gap: 4, flexWrap: "wrap" }}>
+            {costEng.map((e) => <span key={e.id} title={e.name} style={{ ["--agent-c" as string]: e.color.dark }}><EngineGlyph e={e} size={16} /></span>)}
+          </div>
+        )}
+        {estimates.map((e) => (
+          <div key={e.id} className="tile-ctx" title={codeText(e.cost_note_code, null)}>
+            {t("insights.cli.costEstimatePart", { name: e.name, usd: fmtUsd(e.window.cost_usd ?? 0) })}
+          </div>
+        ))}
+        {tot && noCost.length > 0 && <div className="tile-ctx xs muted">{t("insights.cli.noCostNote", { list: noCost.map((e) => e.name).join(", ") })}</div>}
+      </div>
+      <div className="card tile">
+        <div className="tile-label-row">{t("insights.cli.lastUsedOverall")} <Clock size={16} /></div>
+        {loading ? sk : <div className="tile-num" style={{ fontSize: "var(--text-xl)" }}>{last ? <RelTime t={last.last_used_at} /> : "—"}</div>}
+        {last && (
+          <div className="tile-ctx row" style={{ gap: 6, ["--agent-c" as string]: last.color.dark }}>
+            <EngineGlyph e={last} size={16} /><span className="truncate">{last.name}</span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function EngineUsageCard({ e }: { e: CliUsageEngine }) {
+  const w = e.window;
+  const a = e.account;
+  // Plan + org only; the masked email stays in the tooltip, never in the card text.
+  const acct = a ? [a.plan, a.org].filter(Boolean).join(" · ") || a.billing : null;
+  const partial = e.truncated || e.skipped_lines > 0;
+  const foot = codeText(e.reason_code, e.reason) ?? e.source ?? "—";
+  const cost = w.cost_usd == null ? null : (
+    <span className="row" style={{ gap: 4, flexWrap: "wrap" }}>
+      <Cost v={w.cost_usd} />
+      {e.cost_kind === "estimate" && <span className="xs muted" title={codeText(e.cost_note_code, null)}>{t("insights.cli.estimateBadge")}</span>}
+    </span>
+  );
+  return (
+    <div className="agent-card engine-usage" id={`cli-usage-${e.id}`} style={{ ["--agent-c" as string]: e.color.dark }} aria-label={e.name}>
+      <div className="agent-head">
+        <EngineGlyph e={e} size={56} />
+        <div className="agent-namebox">
+          <div className="agent-name truncate" title={e.name}>{e.name}</div>
+          <div>
+            {e.version
+              ? <span className="tool-tag engine-tag" title={t("views.engine.version")}>v{e.version}</span>
+              : <span className="meta-chip muted" title={t("views.engine.version")}>—</span>}
+          </div>
+        </div>
+        {e.registry
+          ? <StatusBadge status={engineBadge(e.status).status} />
+          : <span className="meta-chip muted" style={{ whiteSpace: "nowrap" }}>{t("insights.cli.notRegistered")}</span>}
+      </div>
+      <div className="row" style={{ flexWrap: "wrap", minWidth: 0 }}>
+        {e.model
+          ? <span className="meta-chip truncate" style={{ maxWidth: "100%" }} title={e.model}>{e.model}</span>
+          : <span className="meta-chip muted">{t("insights.cli.modelNa")}</span>}
+        {e.models.length > 0 && <span className="meta-chip muted" title={e.models.join(", ")}>{t("insights.cli.otherModels", { n: e.models.length })}</span>}
+        {e.provider && <span className="meta-chip">{e.provider}</span>}
+        {acct && <span className="meta-chip truncate" style={{ maxWidth: "100%" }} title={a?.email_masked ?? undefined}>{acct}</span>}
+      </div>
+      <div className="agent-stats">
+        {e.tokens_available ? (
+          <>
+            <UStat v={fmtTokens(w.total_tokens)} l={t("insights.cli.tokens")} title={nf.format(w.total_tokens)} />
+            <UStat v={`${nf.format(w.sessions)}/${nf.format(w.messages)}`} l={t("insights.cli.sessionsMsgs")} />
+          </>
+        ) : e.registry ? (
+          <>
+            <UStat v={e.activity?.conversations ?? null} l={t("insights.cli.conversations")} />
+            <UStat v={e.activity?.steps ?? null} l={t("insights.cli.steps")} />
+          </>
+        ) : (
+          <>
+            <UStat v={e.activity?.conversations ?? null} l={t("insights.cli.sessions")} />
+            <UStat v={null} l={t("insights.cli.messages")} />
+          </>
+        )}
+        <UStat small v={e.last_used_at ? <RelTime t={e.last_used_at} /> : null} l={t("insights.cli.lastUsed")} />
+      </div>
+      {e.tokens_available && (
+        <div className="agent-stats">
+          <UStat small v={`${fmtTokens(w.input_tokens)} / ${fmtTokens(w.output_tokens)}`} l={t("insights.cli.inOut")} />
+          <UStat small v={`${fmtTokens(w.cache_read_tokens)} / ${fmtTokens(w.cache_write_tokens)}`} l={t("insights.cli.cache")} title={t("insights.tokens.tileCacheTitle")} />
+          <UStat small v={cost} l={t("insights.cli.cost")} />
+        </div>
+      )}
+      <div className="agent-foot" style={{ flexDirection: "column", alignItems: "flex-start", gap: 2 }}>
+        <span className="truncate" style={{ maxWidth: "100%" }} title={foot}>{foot}</span>
+        {partial && <span className="xs" style={{ color: "var(--outcome-failed)" }}>{t("insights.cli.partialData")}</span>}
+      </div>
+    </div>
+  );
+}
+
+function CliDailyChart({ data }: { data: CliUsage }) {
+  // Segment + legend order = API `engines` order; engines without tokens in the window are left out.
+  const order = data.engines.filter((e) => e.tokens_available && e.window.total_tokens > 0);
+  const maxTok = Math.max(1, ...data.daily.map((x) => x.total_tokens));
+  return (
+    <div className="card-body" style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+      {data.daily.slice().reverse().map((x) => (
+        <div key={x.date} className="row xs">
+          <span className="tabular muted" style={{ width: 44, flexShrink: 0 }}>{x.date.slice(5)}</span>
+          <div style={{ flex: 1, minWidth: 0, height: 10, background: "var(--bg-surface-hover)", borderRadius: 4, overflow: "hidden" }}>
+            <div style={{ display: "flex", height: "100%", width: `${(x.total_tokens / maxTok) * 100}%` }}>
+              {order.filter((e) => (x.by_engine[e.id] ?? 0) > 0).map((e) => (
+                <div key={e.id} title={`${e.name}: ${fmtTokens(x.by_engine[e.id])}`}
+                  style={{ width: `${(x.by_engine[e.id] / Math.max(1, x.total_tokens)) * 100}%`, background: e.color.dark }} />
+              ))}
+            </div>
+          </div>
+          <span className="tabular" style={{ width: 64, textAlign: "right", flexShrink: 0 }}>{fmtTokens(x.total_tokens)}</span>
+        </div>
+      ))}
+      <div className="row xs muted" style={{ flexWrap: "wrap", gap: 12, marginTop: 8 }}>
+        {order.map((e) => (
+          <span key={e.id} className="row" style={{ gap: 4, ["--agent-c" as string]: e.color.dark }}><EngineGlyph e={e} size={12} />{e.name}</span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function CliModelTable({ data }: { data: CliUsage }) {
+  const byId = new Map(data.engines.map((e) => [e.id, e]));
+  if (!data.by_model.length) return <EmptyState title={t("insights.cli.noModelRows")} />;
+  return (
+    <div style={{ overflowX: "auto" }}>
+      <table className="simple">
+        <thead>
+          <tr>
+            <th>{t("insights.tokens.colModel")}</th>
+            <th>{t("insights.cli.colEngine")}</th>
+            <th style={{ textAlign: "right" }}>{t("insights.cli.colMessages")}</th>
+            <th style={{ textAlign: "right" }}>{t("insights.tokens.colTokens")}</th>
+            <th style={{ textAlign: "right" }}>{t("insights.tokens.colCost")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {data.by_model.map((r) => {
+            const e = byId.get(r.engine);
+            return (
+              <tr key={`${r.engine}:${r.provider}:${r.model}`}>
+                <td><span className="mono-12">{r.model ?? "—"}</span></td>
+                <td>{e ? <span className="row" style={{ gap: 6, whiteSpace: "nowrap", ["--agent-c" as string]: e.color.dark }}><EngineGlyph e={e} size={16} />{e.name}</span> : r.engine}</td>
+                <td className="tabular" style={{ textAlign: "right" }}>{nf.format(r.messages)}</td>
+                <td className="tabular" style={{ textAlign: "right" }} title={t("insights.tokens.inOut", { in: nf.format(r.input_tokens), out: nf.format(r.output_tokens) })}>{fmtTokens(r.total_tokens)}</td>
+                <td style={{ textAlign: "right" }}>{r.cost_usd == null ? <span className="muted">{t("views.na")}</span> : <Cost v={r.cost_usd} />}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function CliAgentsSection({ mobile }: { mobile: boolean }) {
+  const cli = useApi(endpoints.cliUsage, 60_000);
+  const [tab, setTab] = useState<"daily" | "model">("daily");
+  const c = cli.data;
+  const days = c?.window_days ?? 30;
+  const body = (() => {
+    if (cli.error && !c) return <ErrorPanel what={t("insights.cli.errorWhat")} error={cli.error} onRetry={() => refetch(endpoints.cliUsage)} />;
+    if (cli.loading || !c) return <div className="agent-grid" style={CLI_GRID}>{[0, 1, 2, 3, 4].map((i) => <Skeleton key={i} h={312} />)}</div>;
+    if (!c.engines.length) return <EmptyState title={t("insights.cli.noEngines")} />;
+    const chart = <div className="card" style={{ minWidth: 0 }}><CliDailyChart data={c} /></div>;
+    const table = (
+      <div className="card" style={{ overflow: "hidden", minWidth: 0 }}>
+        <div className="card-head"><span className="card-title">{t("insights.cli.tabModel")}</span><span className="count-pill">{c.by_model.length}</span></div>
+        <div className="card-body"><CliModelTable data={c} /></div>
+      </div>
+    );
+    return (
+      <>
+        <div className="agent-grid" style={CLI_GRID}>{c.engines.map((e) => <EngineUsageCard key={e.id} e={e} />)}</div>
+        <div className="eyebrow">{t("insights.cli.dailyByEngine", { n: days })}</div>
+        {mobile ? (
+          <>
+            <div className="team-filter-bar" role="tablist" aria-label={t("insights.cli.dailyByEngine", { n: days })}>
+              {(["daily", "model"] as const).map((k) => (
+                <button key={k} type="button" role="tab" aria-selected={tab === k}
+                  className={`team-filter-btn${tab === k ? " active" : ""}`} onClick={() => setTab(k)}>
+                  {k === "daily" ? t("insights.cli.tabDaily") : t("insights.cli.tabModel")}
+                </button>
+              ))}
+            </div>
+            {tab === "daily" ? chart : table}
+          </>
+        ) : (<>{chart}{table}</>)}
+      </>
+    );
+  })();
+  return (
+    <section className="section" aria-label={t("insights.cli.sectionAria")} id="cli-agents">
+      <div className="eyebrow">{t("insights.cli.eyebrow", { days })}</div>
+      <CliTiles data={c} loading={cli.loading && !c} />
+      {body}
+    </section>
+  );
+}
 
 export default function TokenMonitor() {
   const usage = useApi(endpoints.usage, 60_000);
-  const tools = useApi(endpoints.tools, 30_000);
   const mobile = useIsMobile();
   const [tab, setTab] = useState<"model" | "agent">("model");
   const d = usage.data;
@@ -202,7 +443,6 @@ export default function TokenMonitor() {
   const windowDays = d?.window_days ?? 30;
   const modelRows: Row[] = (d?.by_model ?? []).map((r) => ({ ...r, key: r.model }));
   const agentRows: Row[] = (d?.by_profile ?? []).map((r) => ({ ...r, key: r.profile }));
-  const oc = tools.data?.tools.find((x) => x.name === "OpenCode");
   const days = d?.daily ?? [];
   const maxTok = Math.max(1, ...days.map((x) => x.total_tokens));
   const brokenProfiles = (d?.profiles ?? []).filter((p) => !p.available);
@@ -278,41 +518,8 @@ export default function TokenMonitor() {
         )}
       </section>
 
-      {/* Part 3: OpenCode */}
-      <section className="section" aria-label="OpenCode">
-        <div className="eyebrow">OpenCode</div>
-        <div className="card" style={{ maxWidth: 560 }}>
-          <div className="card-head">
-            <span className="card-title">OpenCode</span>
-            <span style={{ marginLeft: "auto" }}>
-              {tools.loading ? <Skeleton w={72} h={20} /> : oc
-                ? <StatusBadge status={TOOL_BADGE[oc.state]} label={oc.state === "standby" ? t("insights.tokens.standby") : undefined} title={oc.detail ?? undefined} />
-                : <StatusBadge status="unknown" title={tools.error?.message ?? t("insights.tokens.ocNotInTools")} />}
-            </span>
-          </div>
-          <div className="card-body">
-            <div className="stat-grid" style={mobile ? { gridTemplateColumns: "1fr" } : undefined}>
-              <div className="stat-cell">
-                <div className="l">{t("insights.tokens.activeModel")}</div>
-                {d?.opencode.available
-                  ? <div className="v mono-12" style={{ wordBreak: "break-all" }}>{d.opencode.provider} / {d.opencode.model}</div>
-                  : <div className="v na" title={d?.opencode.error ?? undefined}>{t("insights.tokens.notAvailable")}</div>}
-              </div>
-              <div className="stat-cell">
-                <div className="l">{t("insights.tokens.provider")}</div>
-                {d?.opencode.provider ? <div className="v mono-12">{d.opencode.provider}</div> : <div className="v na">{t("insights.tokens.notAvailable")}</div>}
-              </div>
-              <div className="stat-cell">
-                <div className="l">{t("insights.tokens.colCost")}</div>
-                <div className="v na">{t("insights.tokens.notAvailable")}</div>
-              </div>
-            </div>
-            <div className="xs muted" style={{ marginTop: 8 }}>
-              {t("insights.tokens.ocFootnote")}
-            </div>
-          </div>
-        </div>
-      </section>
+      {/* Part 3: CLI agents (/api/usage/cli) */}
+      <CliAgentsSection mobile={mobile} />
 
       {/* Part 4: daily trend */}
       <section className="section" aria-label={t("insights.tokens.dailyAria")}>

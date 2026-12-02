@@ -9,7 +9,7 @@ import type {
   AgentsResponse, CronJobsResponse, EnginesResponse, CronRunsResponse, DashboardSummary, GraphifyFindingsResponse,
   GraphifyJobResponse, GraphifyStatsResponse, GraphifyTopNodesResponse, KanbanResponse,
   MemoryResponse, OfficeStateResponse, OpenClawAgentsResponse, OutboxDraft, OutboxList, SessionsResponse, SkillsResponse, ToolsResponse,
-  UsageLimits, UsageSummary,
+  CliUsage, UsageLimits, UsageSummary,
 } from "./types";
 
 const TOKEN_KEY = "mc.token";
@@ -141,6 +141,7 @@ export const endpoints = {
   sessions: "/api/activity/sessions?limit=1000",
   usage: "/api/usage/summary?days=30",
   usageLimits: "/api/usage/limits",
+  cliUsage: "/api/usage/cli?days=30",
   memory: (p: string): MemoryPath => `/api/memory/${encodeURIComponent(p)}`,
   skills: (p: string): SkillsPath => `/api/skills/${encodeURIComponent(p)}`,
   graphifyStats: "/api/graphify/stats",
@@ -169,6 +170,7 @@ export interface EndpointTypes {
   "/api/activity/sessions?limit=1000": SessionsResponse;
   "/api/usage/summary?days=30": UsageSummary;
   "/api/usage/limits": UsageLimits;
+  "/api/usage/cli?days=30": CliUsage;
   "/api/graphify/stats": GraphifyStatsResponse;
   "/api/graphify/top-nodes?limit=10": GraphifyTopNodesResponse;
   "/api/graphify/findings": GraphifyFindingsResponse;
