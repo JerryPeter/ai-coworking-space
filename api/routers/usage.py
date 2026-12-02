@@ -1,7 +1,9 @@
+import threading
 import time
 
 from fastapi import APIRouter, Query
 
+from api.sources.cli_usage import get_cli_usage
 from api.sources.usage import get_limits, get_usage_summary
 
 router = APIRouter(prefix="/usage", tags=["usage"])
@@ -9,6 +11,25 @@ router = APIRouter(prefix="/usage", tags=["usage"])
 _LIMITS_TTL_S = 60  # hermes usage --json shells out; avoid hitting it on every poll
 _limits_cache: dict | None = None
 _limits_cache_at = 0.0
+_CLI_TTL_S = 60     # parsing engine logs is the expensive part; the UI polls every 60 s
+_cli_cache: dict = {}   # days -> (monotonic time, result)
+_cli_lock = threading.Lock()
+
+
+@router.get("/cli")
+def usage_cli(days: int = Query(30, ge=1, le=365)) -> dict:
+    """Token usage of the local CLI engines (Claude Code, OpenCode, Command Code, Antigravity, OpenClaw).
+    Cached 60 s per `days`; the lock keeps concurrent polls from parsing the same files twice."""
+    with _cli_lock:
+        hit = _cli_cache.get(days)
+        now = time.monotonic()
+        if hit and now - hit[0] < _CLI_TTL_S:
+            return hit[1]
+        res = get_cli_usage(days)
+        if len(_cli_cache) > 16:
+            _cli_cache.clear()
+        _cli_cache[days] = (time.monotonic(), res)
+        return res
 
 
 @router.get("/summary")

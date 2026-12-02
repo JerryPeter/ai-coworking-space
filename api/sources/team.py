@@ -218,6 +218,26 @@ def _str_list(v, limit: int, max_len: int) -> list[str] | None:
     return [s.strip()[:max_len] for s in v if isinstance(s, str) and s.strip()][:limit]
 
 
+USAGE_KINDS = ("claude_code", "opencode", "commandcode", "antigravity")  # api/sources/cli_usage.py parsers
+
+
+def _usage_source(raw, where: str, warnings: list) -> dict | None:
+    """Optional {kind, path} telling the token monitor where an engine keeps its local usage data.
+    path must be "~/..." or absolute, <= 200 chars; invalid -> warning, the kind's default is used."""
+    if raw is None:
+        return None
+    kind = raw.get("kind") if isinstance(raw, dict) else None
+    path = raw.get("path") if isinstance(raw, dict) else None
+    if kind not in USAGE_KINDS:
+        warnings.append(f"{where}: usage_source.kind must be one of {list(USAGE_KINDS)}, ignored")
+        return None
+    if path is not None and not (isinstance(path, str) and 0 < len(path) <= 200 and "\0" not in path
+                                 and (path.startswith("~/") or path.startswith("/"))):
+        warnings.append(f"{where}: usage_source.path must start with \"~/\" or \"/\" (max 200 chars), using default")
+        path = None
+    return {"kind": kind, "path": path}
+
+
 def _cli_engines(raw, palette: list, warnings: list) -> list[dict]:
     """Installed CLI coding engines shown as agents (api/sources/engines.py does the detection).
 
@@ -278,11 +298,15 @@ def _cli_engines(raw, palette: list, warnings: list) -> list[dict]:
         match = _str_list(e.get("process_match"), 8, 120)
         if not match:
             match = [Path(binv).name]
-        out.append({
+        rec = {
             "id": eid, "name": name, "bin": binv, "version_args": list(vargs),
             "process_match": match, "process_ignore": _str_list(e.get("process_ignore"), 16, 60) or [],
             "builtin": builtin, "color": col, "glyph": glyph, "shape": shape or "ico",
-        })
+        }
+        us = _usage_source(e.get("usage_source"), f"cli_engines[{i}] ({eid})", warnings)
+        if us:
+            rec["usage_source"] = us
+        out.append(rec)
         seen.add(eid)
     return out
 

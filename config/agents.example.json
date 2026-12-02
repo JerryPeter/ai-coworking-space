@@ -8,10 +8,12 @@
     { "id": "opencode", "name": "OpenCode", "bin": "opencode", "builtin": "opencode",
       "color": { "dark": "#14B8A6", "light": "#0F766E" }, "glyph": "OPC", "shape": "ico" },
     { "id": "antigravity", "name": "Antigravity CLI", "bin": "agy", "process_match": ["agy"],
-      "color": { "dark": "#6366F1", "light": "#4338CA" }, "glyph": "AG", "shape": "dodeca" },
+      "color": { "dark": "#6366F1", "light": "#4338CA" }, "glyph": "AG", "shape": "dodeca",
+      "usage_source": { "kind": "antigravity", "path": "~/.gemini/antigravity-cli" } },
     { "id": "commandcode", "name": "Command Code", "bin": "commandcode",
       "process_match": ["commandcode", "command-code", "cmdc", "node_modules/command-code/"],
-      "color": { "dark": "#D946EF", "light": "#A21CAF" }, "glyph": "CMD", "shape": "torus" }
+      "color": { "dark": "#D946EF", "light": "#A21CAF" }, "glyph": "CMD", "shape": "torus",
+      "usage_source": { "kind": "commandcode", "path": "~/.commandcode/projects" } }
   ],
   "agents": [
     {

@@ -195,6 +195,20 @@ def version_of(path: str, args: list[str], now: float | None = None,
         return ver
 
 
+def cached_version(path: str | None, args: list[str]) -> str | None:
+    """Last probed version for (path, args) from the cache only: ignores the TTL and never runs anything
+    (token monitor must not add probes). None when the binary was never probed at its current mtime."""
+    if not path:
+        return None
+    try:
+        mtime = os.stat(path).st_mtime_ns
+    except OSError:
+        return None
+    with _vlock:
+        hit = _vcache.get((path, mtime, tuple(args)))
+    return hit[1] if hit else None
+
+
 def clear_cache() -> None:
     with _vlock:
         _vcache.clear()
