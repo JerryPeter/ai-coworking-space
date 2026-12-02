@@ -6,7 +6,7 @@ import json
 import sys
 import tempfile
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import _dummy_token  # noqa: E402,F401  (dummy CONTROL_CENTER_API_TOKEN before api.config loads)
@@ -38,18 +38,24 @@ def main() -> int:
     oc = d["opencode"]
     assert oc["note_code"] == "opencode_no_usage_log", oc
     assert oc["note"] == "OpenCode keeps no usage log; cost is not tracked.", oc
-    with patch("api.sources.usage.subprocess.run", side_effect=OSError("no hermes")):
+    from api.sources import account_limits as al
+
+    def boom(args, timeout=None):
+        raise OSError("no hermes")
+    al.clear_cache()
+    with patch.object(al, "_runner", boom):
         lim = get_limits()
     assert lim["opencode"]["unavailable_code"] == "opencode_no_limits", lim
     assert lim["opencode"]["unavailable_reason"] == "OpenCode keeps no readable limit data", lim
     assert lim["claude"]["available"] is False, lim
     assert lim["claude"]["unavailable_reason"] == "Failed to fetch", lim
     assert lim["claude"]["unavailable_code"] == "claude_fetch_failed", lim
-    fake = MagicMock(returncode=0, stdout=json.dumps({"provider": "anthropic", "unavailable_reason": "no oauth"}))
-    with patch("api.sources.usage.subprocess.run", return_value=fake):
+    al.clear_cache()
+    with patch.object(al, "_runner", lambda args, timeout=None: ("ok", 0, json.dumps({"provider": "anthropic", "unavailable_reason": "no oauth"}))):
         lim = get_limits()
     assert lim["claude"]["unavailable_reason"] == "no oauth", lim
     assert lim["claude"]["unavailable_code"] is None, lim
+    al.clear_cache()
 
     print(json.dumps({"totals": t, "by_model": d["by_model"], "by_profile": d["by_profile"],
                       "active_sessions": d["active_sessions"], "opencode": d["opencode"],

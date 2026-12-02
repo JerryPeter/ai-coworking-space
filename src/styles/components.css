@@ -303,6 +303,11 @@ a.tile:hover { border-color: var(--border-strong); text-decoration: none; color:
 .agent-name { font-size: var(--text-lg); line-height: var(--lh-lg); font-weight: 600; display: flex; align-items: center; gap: 6px; }
 .tool-tag { font-size: var(--text-micro); font-weight: 600; color: var(--agent-claude); background: var(--agent-claude-subtle); border-radius: var(--radius-sm); padding: 0 5px; line-height: 16px; letter-spacing: 0.04em; }
 .meta-chip { font-family: var(--font-mono); font-size: 12px; line-height: 16px; background: var(--bg-inset); border-radius: var(--radius-sm); padding: 2px 6px; border: 1px solid var(--border-subtle); }
+/* Token Monitor account limits: chips that jump between engine cards and account cards (buttons, not hash links). */
+button.meta-chip.acct-chip { color: inherit; cursor: pointer; min-width: 0; text-align: left; }
+button.meta-chip.acct-chip:hover { border-color: var(--accent-primary); }
+button.meta-chip.acct-chip:focus-visible { outline: 2px solid var(--accent-primary); outline-offset: 1px; }
+.acct-flash { outline: 2px solid var(--accent-primary); outline-offset: 2px; transition: outline-color 0.4s; }
 .agent-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--space-2); }
 .agent-stat .v { font-size: var(--text-lg); line-height: var(--lh-lg); font-weight: 700; font-variant-numeric: tabular-nums; }
 .agent-stat .v.na { font-size: var(--text-sm); font-weight: 500; color: var(--text-muted); }

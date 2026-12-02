@@ -9,7 +9,7 @@ Resolution order (first match wins):
   3. config/agents.example.json          - the committed, generic default roster
 
 The override is merged onto the example per top-level key ("agents", "fallbackPalette", "workflow", "locale",
-"public_office"):
+"public_office", "cli_engines", "token_monitor"):
 a key present in the override replaces the example's value; a missing key keeps the example's.
 Every value is validated and normalized here, because the frontend injects colors into CSS and
 renders the strings: invalid entries are dropped and reported in `warnings` (never a 500).
@@ -33,7 +33,7 @@ TOOL_IDS = ("claude_cli",)      # non-profile ids a Workflow node may reference
 DEFAULT_PALETTE = [{"dark": "#94A3B8", "light": "#475569"}]
 LOCALES = ("en", "id")          # UI languages (src/i18n); keep in sync with LOCALES there
 DEFAULT_LOCALE = "en"
-MERGE_KEYS = ("agents", "fallbackPalette", "workflow", "locale", "public_office", "cli_engines")
+MERGE_KEYS = ("agents", "fallbackPalette", "workflow", "locale", "public_office", "cli_engines", "token_monitor")
 ENGINE_MAX = 12                 # cli_engines entries kept (3D office has room for this many engine orbs)
 ENGINE_BUILTINS = ("claude", "opencode")   # engines with a dedicated scanner + existing 3D orb
 ENGINE_SHAPES = ("ico", "dodeca", "tetra", "octa", "box", "torus")  # src/office/OfficeScene3D.ts ENGINE_GEOS
@@ -45,6 +45,7 @@ ENGINE_VERSION_ARGS = ("--version",)
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 _HEX = re.compile(r"^#[0-9A-Fa-f]{6}$")
+_PROVIDER = re.compile(r"^[a-z0-9][a-z0-9._-]{0,47}$")   # Hermes provider id (anthropic, opencode-go, ...)
 _cache: dict = {}
 
 
@@ -208,6 +209,7 @@ def load_team() -> dict:
         "workflow": _workflow(merged.get("workflow"), warnings),
         "public_office": _public_office(merged.get("public_office"), warnings),
         "cli_engines": _cli_engines(merged.get("cli_engines"), palette, warnings),
+        "token_monitor": _token_monitor(merged.get("token_monitor"), warnings),
         "warnings": warnings,
     }
 
@@ -306,6 +308,16 @@ def _cli_engines(raw, palette: list, warnings: list) -> list[dict]:
         us = _usage_source(e.get("usage_source"), f"cli_engines[{i}] ({eid})", warnings)
         if us:
             rec["usage_source"] = us
+        # Account/provider whose limits this engine spends (Token Monitor "account limits"). Optional:
+        # builtin "opencode" falls back to OpenCode's recently used provider; account_usage=false marks a
+        # provider `hermes usage` can't report (shown as "limit not available" without a call).
+        ap = e.get("account_provider")
+        if ap is not None and not (isinstance(ap, str) and _PROVIDER.match(ap)):
+            warnings.append(f"cli_engines[{i}] ({eid}): account_provider must be a provider id, ignored")
+            ap = None
+        if ap:
+            rec["account_provider"] = ap
+            rec["account_usage"] = e.get("account_usage") is not False
         out.append(rec)
         seen.add(eid)
     return out
@@ -349,6 +361,23 @@ def _public_office(raw, warnings: list) -> dict:
         out["enabled"] = False
     elif env:
         warnings.append("MISSION_CONTROL_V2_PUBLIC_OFFICE must be 1 or 0, ignored")
+    return out
+
+
+def _token_monitor(raw, warnings: list) -> dict:
+    """Token Monitor options. mask_account_email (bool, default false): show account emails as a***@domain
+    in the authenticated dashboard too (they are never part of /api/public/* or /live)."""
+    out = {"mask_account_email": False}
+    if raw is None:
+        return out
+    if not isinstance(raw, dict):
+        warnings.append("token_monitor must be an object, ignored")
+        return out
+    val = raw.get("mask_account_email")
+    if isinstance(val, bool):
+        out["mask_account_email"] = val
+    elif val is not None:
+        warnings.append("token_monitor.mask_account_email must be true/false, using false")
     return out
 
 

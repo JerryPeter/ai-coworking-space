@@ -77,38 +77,29 @@ def opencode_model(path: Path = OPENCODE_MODEL_FILE) -> dict:
 
 
 def get_limits() -> dict:
-    """Account-level rate limits (NOT token totals): Claude via `hermes usage --json`
-    (OAuth usage API), OpenCode has no readable limit data so it is reported unavailable."""
-    try:
-        r = subprocess.run(
-            ["hermes", "usage", "--json"],
-            capture_output=True, text=True, timeout=15,
-        )
-        claude_data = json.loads(r.stdout) if r.returncode == 0 else None
-    except Exception:
-        claude_data = None
-
-    claude_windows = []
-    if claude_data and not claude_data.get("unavailable_reason"):
-        for w in claude_data.get("windows", []):
-            claude_windows.append({
-                "label": w["label"],
-                "used_percent": w.get("used_percent"),
-                "remaining_percent": round(100 - (w.get("used_percent") or 0), 1),
-                "resets_at": w.get("resets_at"),
-            })
-
-    claude_reason = claude_data.get("unavailable_reason") if claude_data else "Failed to fetch"
-    claude_code = claude_data.get("unavailable_code") if claude_data else "claude_fetch_failed"
+    """Account-level rate limits (NOT token totals) of the Claude (Anthropic) account. Legacy shape kept for
+    old clients; the data comes from the shared, cached `hermes usage --provider anthropic --json` fetch of
+    api/sources/account_limits.py (GET /api/usage/accounts has every account). OpenCode: see /accounts."""
+    from api.sources.account_limits import provider_usage
+    snap = provider_usage("anthropic")
+    claude_windows = [{"label": w["label"], "used_percent": w["used_percent"],
+                       "remaining_percent": w["remaining_percent"] if w["remaining_percent"] is not None else 100.0,
+                       "resets_at": w["resets_at"]} for w in snap["windows"]]
+    if snap["unavailable_code"] == "provider_unavailable":
+        claude_reason, claude_code = snap["unavailable_reason"], None   # hermes' own reason text
+    elif not snap["available"]:
+        claude_reason, claude_code = "Failed to fetch", "claude_fetch_failed"
+    else:
+        claude_reason, claude_code = None, None
     return {
         "claude": {
-            "provider": claude_data.get("provider") if claude_data else "anthropic",
+            "provider": "anthropic",
             "windows": claude_windows,
             "available": bool(claude_windows),
             # Human text stays (English / as reported by hermes); `unavailable_code` is a stable code the
             # frontend translates when it knows it (null = no known code, show the text as-is).
             "unavailable_reason": claude_reason,
-            "unavailable_code": claude_code if isinstance(claude_code, str) and claude_code else None,
+            "unavailable_code": claude_code,
         },
         "opencode": {
             "available": False,

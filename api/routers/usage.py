@@ -3,6 +3,7 @@ import time
 
 from fastapi import APIRouter, Query
 
+from api.sources.account_limits import get_accounts
 from api.sources.cli_usage import get_cli_usage
 from api.sources.usage import get_limits, get_usage_summary
 
@@ -36,6 +37,14 @@ def usage_cli(days: int = Query(30, ge=1, le=365)) -> dict:
 def usage_summary(days: int = Query(30, ge=1, le=365)) -> dict:
     """Hermes token/cost usage across all profiles (auth enforced by the /api router)."""
     return get_usage_summary(days)
+
+
+@router.get("/accounts")
+def usage_accounts() -> dict:
+    """Limits of every provider account (Claude, Antigravity, OpenCode Go, OpenRouter, ...) + account name +
+    which engines/profiles use it (auth enforced by the /api router; never exposed under /api/public).
+    Cached 120 s; see api/sources/account_limits.py."""
+    return get_accounts()
 
 
 @router.get("/limits")

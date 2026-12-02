@@ -363,6 +363,54 @@ export interface UsageLimits {
   };
 }
 
+// GET /api/usage/accounts (api/sources/account_limits.py). Limits of every provider account (cached 120 s).
+// used_percent = used; remaining_percent = 100 - used. A 5-hour window is "session_5h", never "daily".
+export type AccountWindowCategory = "session_5h" | "rolling" | "daily" | "weekly" | "monthly" | "credits" | "other";
+export type AccountStatus = "ok" | "warning" | "exhausted" | "unavailable" | "unknown";
+export interface AccountLimitWindow {
+  label: string;
+  category: AccountWindowCategory;
+  used_percent: number | null;
+  remaining_percent: number | null;
+  resets_at: string | null;
+  resets_in_s: number | null;
+  status: AccountStatus;
+  detail: string | null;
+}
+export interface AccountUser { kind: "engine" | "profile" | "openclaw"; id: string; name: string; role: "primary" | "fallback" }
+export interface AccountLimits {
+  provider: string;
+  label: string;
+  has_credential: boolean;
+  account: {
+    name: string | null;                                   // email (maybe masked) or API key env var NAME
+    name_kind: "email" | "api_key_env" | null;
+    name_source: "claude_json" | "hermes_auth" | null;
+    org: string | null;
+    billing: string | null;
+    credential_type: string | null;
+  };
+  used_by: AccountUser[];
+  status: AccountStatus;
+  has_daily: boolean;
+  available: boolean;
+  windows: AccountLimitWindow[];
+  details: string[];
+  credits: { balance_usd?: number; usage_usd?: number } | null;
+  plan: string | null;
+  fetched_at: string | null;
+  source: string | null;
+  unavailable_code: string | null;
+  unavailable_reason: string | null;
+}
+export interface UsageAccounts {
+  generated_at: string;
+  cache_ttl_s: number;
+  mask_email: boolean;
+  thresholds: { warning: number; exhausted: number };
+  accounts: AccountLimits[];
+}
+
 // GET /api/graphify/* (api/sources/graphify.py). graph.json is read-only, parsed once and cached
 // in memory keyed by its mtime. A 404 on any of these means graph.json/GRAPH_REPORT.md hasn't
 // been generated yet — the frontend shows an empty state with an "Update Graph" button.

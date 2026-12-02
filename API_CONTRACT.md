@@ -543,6 +543,53 @@ interface UsageLimits {
 }
 ```
 
+`/api/usage/limits` is kept for old clients; it now reads the shared, cached Anthropic fetch of
+`/api/usage/accounts` (below). The Token Monitor UI uses `/api/usage/accounts` only.
+
+## 12b-2. `GET /api/usage/accounts`
+
+Auth: yes (never under `/api/public/*`, never in `/live`). Limits of every provider account
+(`api/sources/account_limits.py`), cached 120 s per provider behind a per-provider lock.
+
+Accounts = providers with a Hermes credential (`hermes auth list`) + providers referenced by configuration:
+each profile's `config.yaml` (`model.provider` = primary, `fallback_providers[].provider` = fallback),
+`cli_engines[].account_provider` (builtin OpenCode falls back to its recently used provider) and OpenClaw's
+default model (`provider/model`). Limits come from `hermes usage --provider <id> --json` (argv list, no shell,
+allowlisted env, own process group, 20 s timeout, max 3 in parallel); engines with `account_usage: false`
+are not queried. Account name: `~/.claude.json` `oauthAccount.{emailAddress, organizationName, billingType}`
+for Anthropic; otherwise the credential label from `hermes auth list` when it is an email or an env var
+NAME. Key values and token files are never read. `token_monitor.mask_account_email: true` masks emails.
+
+```ts
+interface UsageAccounts {
+  generated_at: string; cache_ttl_s: 120; mask_email: boolean;
+  thresholds: { warning: 70; exhausted: 100 };
+  accounts: {
+    provider: string;                 // "anthropic" | "opencode-go" | ...
+    label: string;                    // "Anthropic", "OpenCode Go", ...
+    has_credential: boolean;          // listed by `hermes auth list`
+    account: { name: string | null; name_kind: "email" | "api_key_env" | null;
+               name_source: "claude_json" | "hermes_auth" | null;
+               org: string | null; billing: string | null; credential_type: string | null };
+    used_by: { kind: "engine" | "profile" | "openclaw"; id: string; name: string; role: "primary" | "fallback" }[];
+    status: "ok" | "warning" | "exhausted" | "unavailable";   // worst window: >=70 warning, >=100 exhausted
+    has_daily: boolean;               // false -> the provider has no daily window (5 h is NOT daily)
+    available: boolean;
+    windows: { label: string;         // provider's own label
+               category: "session_5h" | "rolling" | "daily" | "weekly" | "monthly" | "credits" | "other";
+               used_percent: number | null; remaining_percent: number | null;
+               resets_at: string | null; resets_in_s: number | null;
+               status: "ok" | "warning" | "exhausted" | "unknown"; detail: string | null }[];
+    details: string[];                // provider text, e.g. "Credits balance: $9.14"
+    credits: { balance_usd?: number; usage_usd?: number } | null;
+    plan: string | null; fetched_at: string | null; source: string | null;
+    unavailable_code: null | "no_limit_endpoint" | "no_limit_source" | "timeout" | "bad_output"
+                    | "hermes_missing" | "fetch_failed" | "no_windows" | "provider_unavailable";
+    unavailable_reason: string | null;  // English, or hermes' own text for provider_unavailable
+  }[];
+}
+```
+
 ## 12c. `GET /api/graphify/{stats,top-nodes,findings}`, `POST /api/graphify/update`
 
 Auth: yes. Knowledge-graph page (`api/sources/graphify.py`). 404 = graph.json not generated yet. Each

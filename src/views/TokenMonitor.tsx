@@ -2,16 +2,18 @@
 // Data: GET /api/usage/summary?days=30 (api/sources/usage.py) and GET /api/usage/cli?days=30
 // (api/sources/cli_usage.py: per-engine cards, daily chart by engine, per-model table; t_8e7d1ef2).
 // total tokens = input + output; cache read/write tokens are shown as context, never added in.
-// Limit panel (t_dfd5eafd): GET /api/usage/limits — account-level rate-limit windows (NOT token
-// totals) from `hermes usage --json`. (t_25361e25: OpenCode limit card removed — no readable data.)
+// Account limits (rev1 t_8e7d1ef2): GET /api/usage/accounts — every provider account's limit windows, account name
+// and which engines/agents use it (replaces the old single-Claude panel fed by /api/usage/limits).
 import { Clock, Coins, MessageSquare, Zap } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
-import { endpoints, refetch, useApi } from "../api/client";
-import type { CliUsage, CliUsageEngine, UsageBucket, UsageLimitWindow } from "../api/types";
+import { endpoints, refetch, useApi, type ApiState } from "../api/client";
+import type {
+  AccountLimits, AccountLimitWindow, AccountStatus, AccountUser, CliUsage, CliUsageEngine, UsageAccounts, UsageBucket,
+} from "../api/types";
 import { EngineGlyph, engineBadge } from "../components/agents/AgentCard";
 import { EmptyState, ErrorPanel, RelTime, Skeleton } from "../components/ui/States";
 import { StatusBadge } from "../components/ui/StatusBadge";
-import { hasKey, t } from "../i18n";
+import { fmtDate, hasKey, t, type TKey } from "../i18n";
 import { usePageSubtitle } from "../lib/subtitle";
 import { color, identity } from "../theme/agents";
 
@@ -36,8 +38,10 @@ function codeText(code: string | null | undefined, fallback: string | null | und
   return fallback ?? undefined;
 }
 
-function Cost({ v }: { v: number }) {
-  const hot = v >= EXPENSIVE_USD;
+/** Cost cell. `estimate` = API-equivalent estimate of a subscription plan (not billed per token): never the
+ *  red "expensive" highlight, which is meant for real per-token spend. */
+function Cost({ v, estimate }: { v: number; estimate?: boolean }) {
+  const hot = !estimate && v >= EXPENSIVE_USD;
   return (
     <span
       className="tabular"
@@ -59,77 +63,225 @@ function useIsMobile() {
   return m;
 }
 
-/** "2h 58m left" for short waits, "4d 16h left" once it crosses a day. */
-function fmtResetIn(iso: string | null, nowMs: number): string {
-  if (!iso) return "—";
-  const ms = new Date(iso).getTime() - nowMs;
-  if (!Number.isFinite(ms)) return "—";
-  if (ms <= 0) return t("insights.tokens.resetSoon");
-  const totalMin = Math.round(ms / 60_000);
-  const days = Math.floor(totalMin / 1440);
-  const hours = Math.floor((totalMin % 1440) / 60);
-  const mins = totalMin % 60;
-  if (days > 0) return t("insights.tokens.resetDaysHours", { days, hours });
-  if (hours > 0) return t("insights.tokens.resetHoursMins", { hours, mins });
-  return t("insights.tokens.resetMins", { mins });
-}
-
 function barFillClass(usedPercent: number): string {
   if (usedPercent >= DANGER_PCT) return "limit-bar-fill limit-bar-danger";
   if (usedPercent >= WARN_PCT) return "limit-bar-fill limit-bar-warn";
   return "limit-bar-fill";
 }
 
-function ClaudeLimitWindow({ w, nowMs }: { w: UsageLimitWindow; nowMs: number }) {
-  const used = w.used_percent ?? 0;
+// ---- Account limits (rev1 t_8e7d1ef2): GET /api/usage/accounts — one card per provider account (replaces the
+// old single Claude limits panel). Bar = USED percent (green < 70, yellow 70–89, red ≥ 90, same classes as before);
+// the text under it says what is LEFT. A 5-hour window is "5-hour session", never "daily".
+const ACCT_GRID = { gridTemplateColumns: "repeat(auto-fill, minmax(min(380px, 100%), 1fr))" };
+const PROFILE_CHIPS = 3; // profile chips shown per role before "+N"
+// English category names = the labels providers commonly send ("Weekly", "Monthly", "Rolling window").
+const EN_CATEGORY: Record<AccountLimitWindow["category"], string> = {
+  session_5h: "5-hour session", rolling: "Rolling window", daily: "Daily", weekly: "Weekly", monthly: "Monthly",
+  credits: "Credits", other: "Limit",
+};
+const STATUS_COLOR: Record<AccountStatus, string> = {
+  ok: "var(--outcome-success)", warning: "var(--outcome-running)", exhausted: "var(--outcome-failed)",
+  unavailable: "var(--text-muted)", unknown: "var(--text-muted)",
+};
+
+function fmtDur(ms: number): string {
+  const totalMin = Math.max(1, Math.round(ms / 60_000));
+  const days = Math.floor(totalMin / 1440);
+  const hours = Math.floor((totalMin % 1440) / 60);
+  const mins = totalMin % 60;
+  if (days > 0) return t("insights.accounts.durDaysHours", { days, hours });
+  if (hours > 0) return t("insights.accounts.durHoursMins", { hours, mins });
+  return t("insights.accounts.durMins", { mins });
+}
+
+/** "reset dalam 2j 15m · Rab, 3 Des 02.10 WIB" (browser timezone, short zone name). */
+function resetText(iso: string | null, nowMs: number): string {
+  if (!iso) return t("insights.accounts.noReset");
+  const d = new Date(iso);
+  const ms = d.getTime() - nowMs;
+  if (!Number.isFinite(ms)) return t("insights.accounts.noReset");
+  if (ms <= 0) return t("insights.accounts.resetSoon");
+  const date = fmtDate(d, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZoneName: "short" });
+  return t("insights.accounts.resetIn", { in: fmtDur(ms), date });
+}
+
+/** Scroll to another card on this page (hash routing owns location.hash, so no href anchors). */
+function jumpTo(id: string) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.scrollIntoView({ behavior: "smooth", block: "center" });
+  el.classList.add("acct-flash");
+  window.setTimeout(() => el.classList.remove("acct-flash"), 1600);
+}
+
+function AccountBadge({ status }: { status: AccountStatus }) {
+  const c = STATUS_COLOR[status];
+  const solid = status === "exhausted";
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-      <div className="row" style={{ justifyContent: "space-between" }}>
-        <span style={{ fontWeight: 600 }}>{w.label}</span>
-        <span className="tabular xs muted">{t("insights.tokens.usedPct", { pct: used })}</span>
+    <span className="badge" style={{ color: solid ? "#fff" : c, background: solid ? c : `color-mix(in srgb, ${c} 14%, transparent)`, fontWeight: solid ? 700 : 500 }}>
+      {!solid && <span className="badge-dot" />}
+      {solid ? t("insights.accounts.exhaustedBadge") : t(`insights.accounts.status.${status}` as TKey)}
+    </span>
+  );
+}
+
+function LimitWindowRow({ w, nowMs }: { w: AccountLimitWindow; nowMs: number }) {
+  const used = w.used_percent ?? 0;
+  const title = t(`insights.accounts.cat.${w.category}` as TKey);
+  // The provider's own label is shown next to the category unless it says the same thing.
+  const sameLabel = [title, EN_CATEGORY[w.category]].some((x) => x.toLowerCase() === w.label.toLowerCase());
+  const full = used >= 100;
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 4, minWidth: 0 }}>
+      <div className="row" style={{ justifyContent: "space-between", gap: 8, minWidth: 0 }}>
+        <span style={{ fontWeight: 600, minWidth: 0 }} className="truncate" title={w.label}>
+          {title}{!sameLabel && <span className="xs muted" style={{ fontWeight: 400 }}> · {w.label}</span>}
+        </span>
+        {full ? <AccountBadge status="exhausted" /> : <span className="tabular xs muted" style={{ flexShrink: 0 }}>{t("insights.tokens.usedPct", { pct: used })}</span>}
       </div>
-      <div className="limit-bar" role="progressbar" aria-valuenow={used} aria-valuemin={0} aria-valuemax={100} aria-label={w.label}>
+      <div className="limit-bar" role="progressbar" aria-valuenow={used} aria-valuemin={0} aria-valuemax={100} aria-label={`${title} (${w.label})`}>
         <div className={barFillClass(used)} style={{ width: `${Math.min(100, Math.max(0, used))}%` }} />
       </div>
       <div className="xs muted">
-        {t("insights.tokens.remainingReset", { pct: w.remaining_percent, reset: fmtResetIn(w.resets_at, nowMs) })}
+        <span className="tabular" style={{ fontWeight: 600, color: full ? "var(--outcome-failed)" : "var(--text-secondary)" }}>
+          {t("insights.accounts.remaining", { pct: w.remaining_percent ?? "—" })}
+        </span>
+        {" · "}{resetText(w.resets_at, nowMs)}
+      </div>
+      {w.detail && (w.category === "daily" || w.category === "credits" || w.category === "other") && (
+        <div className="xs muted truncate" title={w.detail}>{w.detail}</div>
+      )}
+    </div>
+  );
+}
+
+function UserChips({ users }: { users: AccountUser[] }) {
+  const tools = users.filter((u) => u.kind !== "profile");
+  const prof = (role: AccountUser["role"]) => users.filter((u) => u.kind === "profile" && u.role === role);
+  const group = (list: AccountUser[]) => {
+    if (!list.length) return null;
+    const shown = list.slice(0, PROFILE_CHIPS);
+    const rest = list.slice(PROFILE_CHIPS);
+    return (
+      <>
+        {shown.map((u) => (
+          <span key={`${u.role}:${u.id}`} className="meta-chip row" style={{ gap: 4, fontFamily: "inherit" }} title={u.id}>
+            <span className="dot" style={{ background: color(u.id) }} />{identity(u.id).shortName}
+          </span>
+        ))}
+        {rest.length > 0 && (
+          <span className="meta-chip muted" style={{ fontFamily: "inherit" }} title={rest.map((u) => identity(u.id).shortName).join(", ")}>
+            {t("insights.accounts.moreProfiles", { n: rest.length })}
+          </span>
+        )}
+      </>
+    );
+  };
+  const fallback = prof("fallback");
+  return (
+    <div className="row" style={{ flexWrap: "wrap", gap: 6, minWidth: 0 }}>
+      <span className="xs muted">{t("insights.accounts.usedBy")}</span>
+      {tools.map((u) => (
+        <button key={`${u.kind}:${u.id}`} type="button" className="meta-chip acct-chip" onClick={() => jumpTo(`cli-usage-${u.id}`)}
+          title={u.role === "fallback" ? `${u.name} (${t("insights.accounts.fallback")})` : u.name}>
+          {u.name}
+        </button>
+      ))}
+      {group(prof("primary"))}
+      {fallback.length > 0 && <span className="xs muted">{t("insights.accounts.fallback")}:</span>}
+      {group(fallback)}
+    </div>
+  );
+}
+
+function AccountName({ a }: { a: AccountLimits }) {
+  const n = a.account;
+  const meta = [n.org, n.billing, a.plan].filter(Boolean).join(" · ");
+  return (
+    <div style={{ minWidth: 0, overflowWrap: "anywhere" }}>
+      {n.name_kind === "email" && n.name ? (
+        <div style={{ fontWeight: 500 }} title={n.name}>{n.name}</div>
+      ) : n.name_kind === "api_key_env" && n.name ? (
+        <div className="mono-12" title={t("insights.accounts.apiKey", { env: n.name })}>{t("insights.accounts.apiKey", { env: n.name })}</div>
+      ) : (
+        <div className="xs muted" style={{ fontStyle: "italic" }}>{t("insights.accounts.noName")}</div>
+      )}
+      {meta && <div className="xs muted" title={meta}>{meta}</div>}
+    </div>
+  );
+}
+
+function AccountCard({ a, nowMs }: { a: AccountLimits; nowMs: number }) {
+  const cr = a.credits;
+  return (
+    <div className="card acct-card" id={`account-${a.provider}`} aria-label={a.label} style={{ minWidth: 0 }}>
+      <div className="card-head" style={{ alignItems: "flex-start", gap: 8, flexWrap: "wrap" }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 2, minWidth: 0, flex: "1 1 160px" }}>
+          <span className="card-title" style={{ overflowWrap: "anywhere" }} title={a.provider}>{a.label}</span>
+          <AccountName a={a} />
+        </div>
+        <AccountBadge status={a.status} />
+      </div>
+      <div className="card-body" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+        {a.used_by.length > 0 ? <UserChips users={a.used_by} /> : <div className="xs muted">{t("insights.accounts.notUsed")}</div>}
+        {!a.available ? (
+          <div className="xs muted">{codeText(a.unavailable_code, a.unavailable_reason) ?? t("insights.tokens.limitsUnavailable")}</div>
+        ) : (
+          <>
+            {a.windows.map((w) => <LimitWindowRow key={`${w.category}:${w.label}`} w={w} nowMs={nowMs} />)}
+            {!a.has_daily && <div className="xs muted" style={{ fontStyle: "italic" }}>{t("insights.accounts.noDaily")}</div>}
+            {cr && (cr.balance_usd != null || cr.usage_usd != null) && (
+              <div className="xs" style={{ borderTop: "1px solid var(--border-subtle)", paddingTop: 8, display: "flex", flexDirection: "column", gap: 2 }}>
+                {cr.balance_usd != null && <span style={{ fontWeight: 600 }}>{t("insights.accounts.creditBalance", { usd: fmtUsd(cr.balance_usd) })}</span>}
+                {cr.usage_usd != null && <span className="muted">{t("insights.accounts.creditUsage", { usd: fmtUsd(cr.usage_usd) })}</span>}
+              </div>
+            )}
+          </>
+        )}
       </div>
     </div>
   );
 }
 
-function UsageLimitsPanel() {
-  const limits = useApi(endpoints.usageLimits, 60_000);
+type AccountsState = ApiState<UsageAccounts>;
+
+function AccountLimitsSection({ acc }: { acc: AccountsState }) {
   const [nowMs, setNowMs] = useState(() => Date.now());
   useEffect(() => {
-    const id = window.setInterval(() => setNowMs(Date.now()), 60_000);
+    const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
     return () => window.clearInterval(id);
   }, []);
-  const l = limits.data;
-  // `unavailable_code` is additive in the API (not yet in api/types.ts), hence the widened type.
-  const claude = l?.claude as (NonNullable<typeof l>["claude"] & { unavailable_code?: string | null }) | undefined;
-
+  const d = acc.data;
+  const body = (() => {
+    if (acc.error && !d) return <ErrorPanel what={t("insights.accounts.errorWhat")} error={acc.error} onRetry={() => refetch(endpoints.usageAccounts)} />;
+    if (!d) return <div className="agent-grid" style={ACCT_GRID}>{[0, 1, 2].map((i) => <Skeleton key={i} h={220} />)}</div>;
+    if (!d.accounts.length) return <EmptyState title={t("insights.accounts.none")} />;
+    return <div className="agent-grid acct-grid" style={ACCT_GRID}>{d.accounts.map((a) => <AccountCard key={a.provider} a={a} nowMs={nowMs} />)}</div>;
+  })();
   return (
-    <section className="section" aria-label={t("insights.tokens.limits")}>
-      <div className="eyebrow">{t("insights.tokens.limits")}</div>
-      <div className="dash-cols" style={{ gridTemplateColumns: "1fr" }}>
-        <div className="card">
-          <div className="card-head"><span className="card-title">Claude (Anthropic)</span></div>
-          <div className="card-body" style={{ display: "flex", flexDirection: "column", gap: 16 }}>
-            {limits.loading ? (
-              <Skeleton h={80} />
-            ) : !claude?.available ? (
-              <EmptyState
-                title={t("insights.tokens.limitsUnavailable")}
-                body={codeText(claude?.unavailable_code, claude?.unavailable_reason) ?? limits.error?.message ?? undefined}
-              />
-            ) : (
-              claude.windows.map((w) => <ClaudeLimitWindow key={w.label} w={w} nowMs={nowMs} />)
-            )}
-          </div>
-        </div>
-      </div>
+    <section className="section" aria-label={t("insights.accounts.title")} id="account-limits">
+      <div className="eyebrow">{t("insights.accounts.title")}</div>
+      {body}
+      {d && <div className="xs muted">{t("insights.accounts.footnote", { s: d.cache_ttl_s })}</div>}
     </section>
+  );
+}
+
+/** Account of an engine card (engine/openclaw entry in some account's used_by). */
+function accountOf(accounts: AccountLimits[] | undefined, engineId: string): AccountLimits | undefined {
+  return accounts?.find((a) => a.used_by.some((u) => u.kind !== "profile" && u.id === engineId));
+}
+
+function AccountChip({ a }: { a: AccountLimits }) {
+  const left = a.windows.map((w) => w.remaining_percent).filter((v): v is number => v != null);
+  const minLeft = left.length ? Math.min(...left) : null;
+  const name = a.account.name_kind === "api_key_env" && a.account.name ? t("insights.accounts.apiKey", { env: a.account.name }) : a.account.name;
+  return (
+    <button type="button" className="meta-chip acct-chip row" style={{ gap: 4, maxWidth: "100%" }} onClick={() => jumpTo(`account-${a.provider}`)}
+      title={t("insights.accounts.chipTitle", { name: name ? `${a.label} — ${name}` : a.label })}>
+      <span className="dot" style={{ background: STATUS_COLOR[a.status], flexShrink: 0 }} />
+      <span className="truncate">{minLeft == null ? a.label : t("insights.accounts.chipLeft", { label: a.label, pct: minLeft })}</span>
+    </button>
   );
 }
 
@@ -193,7 +345,7 @@ function UStat({ v, l, title, small }: { v: ReactNode; l: string; title?: string
   const na = v == null;
   return (
     <div className="agent-stat" title={title} style={{ minWidth: 0 }}>
-      <div className={`v${na ? " na" : ""}`} style={small && !na ? { fontSize: "var(--text-sm)", overflowWrap: "anywhere" } : undefined}>{na ? t("views.na") : v}</div>
+      <div className={`v${na ? " na" : ""}`} style={small && !na ? { fontSize: "var(--text-sm)", overflowWrap: "anywhere" } : undefined}>{na ? t("insights.tokens.notAvailable") : v}</div>
       <div className="l" title={l} style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{l}</div>
     </div>
   );
@@ -249,18 +401,20 @@ function CliTiles({ data, loading }: { data?: CliUsage; loading: boolean }) {
   );
 }
 
-function EngineUsageCard({ e, version, compact }: { e: CliUsageEngine; version?: string | null; compact?: boolean }) {
+function EngineUsageCard({ e, version, compact, account }: { e: CliUsageEngine; version?: string | null; compact?: boolean; account?: AccountLimits }) {
   const w = e.window;
   const a = e.account;
   const ver = e.version ?? version ?? null;
-  // Plan + org only; the masked email stays in the tooltip, never in the card text.
-  const acct = a ? [a.plan, a.org].filter(Boolean).join(" · ") || a.billing : null;
+  // Plan + org only; the masked email stays in the tooltip, never in the card text. Replaced by the linked
+  // account-limits chip once /api/usage/accounts knows this engine's account.
+  const acct = a && !account ? [a.plan, a.org].filter(Boolean).join(" · ") || a.billing : null;
   const partial = e.truncated || e.skipped_lines > 0;
   const foot = codeText(e.reason_code, e.reason) ?? e.source ?? "—";
+  const est = e.cost_kind === "estimate";
   const cost = w.cost_usd == null ? null : (
     <span className="row" style={{ gap: 4, flexWrap: "wrap" }}>
-      <Cost v={w.cost_usd} />
-      {e.cost_kind === "estimate" && <span className="xs muted" title={codeText(e.cost_note_code, null)}>{t("insights.cli.estimateBadge")}</span>}
+      <Cost v={w.cost_usd} estimate={est} />
+      {est && <span className="xs muted" title={codeText(e.cost_note_code, null)}>{t("insights.cli.estimateApi")}</span>}
     </span>
   );
   return (
@@ -285,6 +439,7 @@ function EngineUsageCard({ e, version, compact }: { e: CliUsageEngine; version?:
         {e.models.length > 0 && <span className="meta-chip muted" title={e.models.join(", ")}>{t("insights.cli.otherModels", { n: e.models.length })}</span>}
         {e.provider && <span className="meta-chip">{e.provider}</span>}
         {acct && <span className="meta-chip truncate" style={{ maxWidth: "100%" }} title={a?.email_masked ?? undefined}>{acct}</span>}
+        {account && <AccountChip a={account} />}
       </div>
       <div className="agent-stats">
         {e.tokens_available ? (
@@ -373,7 +528,7 @@ function CliModelTable({ data }: { data: CliUsage }) {
                 <td>{e ? <span className="row" style={{ gap: 6, whiteSpace: "nowrap", ["--agent-c" as string]: e.color.dark }}><EngineGlyph e={e} size={16} />{e.name}</span> : r.engine}</td>
                 <td className="tabular" style={{ textAlign: "right" }}>{nf.format(r.messages)}</td>
                 <td className="tabular" style={{ textAlign: "right" }} title={t("insights.tokens.inOut", { in: nf.format(r.input_tokens), out: nf.format(r.output_tokens) })}>{fmtTokens(r.total_tokens)}</td>
-                <td style={{ textAlign: "right" }}>{r.cost_usd == null ? <span className="muted">{t("views.na")}</span> : <Cost v={r.cost_usd} />}</td>
+                <td style={{ textAlign: "right" }}>{r.cost_usd == null ? <span className="muted">{t("insights.tokens.notAvailable")}</span> : <Cost v={r.cost_usd} estimate={e?.cost_kind === "estimate"} />}</td>
               </tr>
             );
           })}
@@ -383,7 +538,7 @@ function CliModelTable({ data }: { data: CliUsage }) {
   );
 }
 
-function CliAgentsSection({ mobile }: { mobile: boolean }) {
+function CliAgentsSection({ mobile, accounts }: { mobile: boolean; accounts?: AccountLimits[] }) {
   const cli = useApi(endpoints.cliUsage, 60_000);
   // /api/usage/cli only reads the engines' version cache (no probe of its own); right after a service start that
   // cache can be cold, so fall back to the existing authenticated /api/engines feed (same one the Dashboard polls).
@@ -405,7 +560,7 @@ function CliAgentsSection({ mobile }: { mobile: boolean }) {
     );
     return (
       <>
-        <div className="agent-grid" style={CLI_GRID}>{c.engines.map((e) => <EngineUsageCard key={e.id} e={e} compact={mobile} version={e.registry ? verOf(e.id) : null} />)}</div>
+        <div className="agent-grid" style={CLI_GRID}>{c.engines.map((e) => <EngineUsageCard key={e.id} e={e} compact={mobile} version={e.registry ? verOf(e.id) : null} account={accountOf(accounts, e.id)} />)}</div>
         <div className="eyebrow">{t("insights.cli.dailyByEngine", { n: days })}</div>
         {mobile ? (
           <>
@@ -434,6 +589,7 @@ function CliAgentsSection({ mobile }: { mobile: boolean }) {
 
 export default function TokenMonitor() {
   const usage = useApi(endpoints.usage, 60_000);
+  const accounts = useApi(endpoints.usageAccounts, 120_000);
   const mobile = useIsMobile();
   const [tab, setTab] = useState<"model" | "agent">("model");
   const d = usage.data;
@@ -474,7 +630,7 @@ export default function TokenMonitor() {
 
   return (
     <div className="stack">
-      <UsageLimitsPanel />
+      <AccountLimitsSection acc={accounts} />
 
       {/* Part 1: Hermes overview */}
       <section className="section" aria-label={t("insights.tokens.overviewAria")}>
@@ -523,7 +679,7 @@ export default function TokenMonitor() {
       </section>
 
       {/* Part 3: CLI agents (/api/usage/cli) */}
-      <CliAgentsSection mobile={mobile} />
+      <CliAgentsSection mobile={mobile} accounts={accounts.data?.accounts} />
 
       {/* Part 4: daily trend */}
       <section className="section" aria-label={t("insights.tokens.dailyAria")}>
