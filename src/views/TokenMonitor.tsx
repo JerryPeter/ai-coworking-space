@@ -8,13 +8,15 @@ import { Clock, Coins, MessageSquare, Zap } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { endpoints, refetch, useApi, type ApiState } from "../api/client";
 import type {
-  AccountLimits, AccountLimitWindow, AccountStatus, AccountUser, CliUsage, CliUsageEngine, UsageAccounts, UsageBucket,
+  AccountLimits, AccountLimitWindow, AccountStatus, AccountUser, CliUsage, CliUsageEngine, EngineStatus, UsageAccounts,
+  UsageBucket,
 } from "../api/types";
 import { EngineGlyph, engineBadge } from "../components/agents/AgentCard";
-import { EmptyState, ErrorPanel, RelTime, Skeleton } from "../components/ui/States";
+import { EmptyState, ErrorPanel, Skeleton } from "../components/ui/States";
 import { StatusBadge } from "../components/ui/StatusBadge";
 import { fmtDate, hasKey, t, type TKey } from "../i18n";
 import { usePageSubtitle } from "../lib/subtitle";
+import { absolute, useNow } from "../lib/time";
 import { color, identity } from "../theme/agents";
 
 const EXPENSIVE_USD = 10; // a row/day at or above this is highlighted as expensive
@@ -103,6 +105,30 @@ function resetText(iso: string | null, nowMs: number): string {
   if (ms <= 0) return t("insights.accounts.resetSoon");
   const date = fmtDate(d, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZoneName: "short" });
   return t("insights.accounts.resetIn", { in: fmtDur(ms), date });
+}
+
+// Engine status + "time ago" in this page's own dictionary: the shared common.status.* / common.time.* strings
+// stay English on the id locale, so the Token Monitor cards translate them here (rev2 t_8e7d1ef2).
+const ENGINE_STATUS_KEY: Record<EngineStatus, TKey> = {
+  working: "insights.cli.status.working", idle: "insights.cli.status.idle",
+  offline: "insights.cli.status.offline", unknown: "insights.cli.status.unknown",
+};
+const engineStatusLabel = (s: EngineStatus) => t(ENGINE_STATUS_KEY[s] ?? "insights.cli.status.unknown");
+
+/** "12h ago" / "12 jam lalu" (minutes < 1 h, hours < 1 day, then days). */
+function agoText(iso: string, nowMs: number): string {
+  const ms = nowMs - new Date(iso).getTime();
+  if (!Number.isFinite(ms)) return "—";
+  const s = Math.max(0, ms / 1000);
+  if (s < 60) return t("insights.cli.ago.justNow");
+  if (s < 3600) return t("insights.cli.ago.mins", { n: Math.round(s / 60) });
+  if (s < 86400) return t("insights.cli.ago.hours", { n: Math.floor(s / 3600) });
+  return t("insights.cli.ago.days", { n: Math.floor(s / 86400) });
+}
+
+function AgoTime({ iso }: { iso: string }) {
+  const now = useNow(60_000);
+  return <time className="tabular" dateTime={iso} title={absolute(iso)}>{agoText(iso, now)}</time>;
 }
 
 /** Scroll to another card on this page (hash routing owns location.hash, so no href anchors). */
@@ -390,7 +416,7 @@ function CliTiles({ data, loading }: { data?: CliUsage; loading: boolean }) {
       </div>
       <div className="card tile">
         <div className="tile-label-row">{t("insights.cli.lastUsedOverall")} <Clock size={16} /></div>
-        {loading ? sk : <div className="tile-num" style={{ fontSize: "var(--text-xl)" }}>{last ? <RelTime t={last.last_used_at} /> : "—"}</div>}
+        {loading ? sk : <div className="tile-num" style={{ fontSize: "var(--text-xl)" }}>{last?.last_used_at ? <AgoTime iso={last.last_used_at} /> : "—"}</div>}
         {last && (
           <div className="tile-ctx row" style={{ gap: 6, ["--agent-c" as string]: last.color.dark }}>
             <EngineGlyph e={last} size={16} /><span className="truncate">{last.name}</span>
@@ -429,7 +455,7 @@ function EngineUsageCard({ e, version, compact, account }: { e: CliUsageEngine; 
               : <span className="meta-chip muted" title={t("views.engine.version")}>—</span>}
           </div>
         </div>
-        {e.registry && <StatusBadge status={engineBadge(e.status).status} />}
+        {e.registry && <StatusBadge status={engineBadge(e.status).status} label={engineStatusLabel(e.status)} />}
       </div>
       <div className="row" style={{ flexWrap: "wrap", minWidth: 0 }}>
         {!e.registry && <span className="meta-chip muted">{t("insights.cli.notRegistered")}</span>}
@@ -458,7 +484,7 @@ function EngineUsageCard({ e, version, compact, account }: { e: CliUsageEngine; 
             <UStat v={null} l={t("insights.cli.messages")} />
           </>
         )}
-        <UStat small v={e.last_used_at ? <RelTime t={e.last_used_at} /> : null} l={t("insights.cli.lastUsed")} />
+        <UStat small v={e.last_used_at ? <AgoTime iso={e.last_used_at} /> : null} l={t("insights.cli.lastUsed")} />
       </div>
       {e.tokens_available && (
         <div className="agent-stats">

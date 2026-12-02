@@ -237,6 +237,12 @@ def _usage_source(raw, where: str, warnings: list) -> dict | None:
                                  and (path.startswith("~/") or path.startswith("/"))):
         warnings.append(f"{where}: usage_source.path must start with \"~/\" or \"/\" (max 200 chars), using default")
         path = None
+    if path is not None:
+        from api.sources.cli_usage import ALLOWED_ROOTS, contained_source   # lazy: avoids an import cycle
+        if contained_source(kind, path, Path.home()) is None:
+            warnings.append(f"{where}: usage_source.path must resolve inside one of {list(ALLOWED_ROOTS[kind])} "
+                            "under HOME, using default")
+            path = None
     return {"kind": kind, "path": path}
 
 

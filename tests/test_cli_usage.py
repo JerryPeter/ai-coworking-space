@@ -326,7 +326,7 @@ engines.clear_cache()
 warn: list = []
 base = {"id": "x", "bin": "x"}
 got = team._cli_engines([
-    {**base, "id": "a", "usage_source": {"kind": "claude_code", "path": "~/alt/projects"}},
+    {**base, "id": "a", "usage_source": {"kind": "claude_code", "path": "~/.claude/alt-projects"}},
     {**base, "id": "b", "usage_source": {"kind": "evil", "path": "~/x"}},
     {**base, "id": "c", "usage_source": {"kind": "opencode", "path": "relative/x.db"}},
     {**base, "id": "d", "usage_source": {"kind": "opencode", "path": "~/" + "a" * 300}},
@@ -334,13 +334,210 @@ got = team._cli_engines([
     {**base, "id": "f", "usage_source": {"kind": "antigravity", "path": "/abs/agy"}},
 ], [{"dark": "#000000", "light": "#000000"}], warn)
 check("team: usage_source validated", [g.get("usage_source") for g in got],
-      [{"kind": "claude_code", "path": "~/alt/projects"}, None, {"kind": "opencode", "path": None},
-       {"kind": "opencode", "path": None}, None, {"kind": "antigravity", "path": "/abs/agy"}])
-check("team: usage_source warnings", sum("usage_source" in w for w in warn), 4)
-alt = [{**CONFIGS[0], "usage_source": {"kind": "claude_code", "path": "/abs/not/here"}}]
+      [{"kind": "claude_code", "path": "~/.claude/alt-projects"}, None, {"kind": "opencode", "path": None},
+       {"kind": "opencode", "path": None}, None, {"kind": "antigravity", "path": None}])
+check("team: usage_source warnings (incl. /abs/agy outside the antigravity root)",
+      sum("usage_source" in w for w in warn), 5)
+alt = [{**CONFIGS[0], "usage_source": {"kind": "claude_code", "path": str(HOME / ".claude" / "not-here")}}]
 r4 = cli_usage.get_cli_usage(30, home=HOME, configs=alt, proc_root=PROC)
-check("custom absolute path never shown", (card(r4, "claude")["source"], card(r4, "claude")["reason_code"]),
+check("custom absolute path (inside the root) never shown", (card(r4, "claude")["source"], card(r4, "claude")["reason_code"]),
       ("(custom path)/**/*.jsonl", "not_found"))
+
+# ---------------------------------------------------------------- security review rev2 (S1-S3, R4, R5)
+from fastapi.responses import JSONResponse  # noqa: E402
+
+CC_CFG = next(c for c in CONFIGS if c["id"] == "commandcode")
+AGY_CFG = next(c for c in CONFIGS if c["id"] == "antigravity")
+CL_CFG = next(c for c in CONFIGS if c["id"] == "claude")
+
+
+def recent_iso() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(NOW - 60))
+
+
+def serializable(r) -> bool:
+    """Same serializer as the endpoint (allow_nan=False): NaN/Infinity would raise here."""
+    try:
+        JSONResponse(r)
+        return True
+    except (ValueError, TypeError):
+        return False
+
+
+def cc_home(name: str, rows: list) -> Path:
+    h = Path(tmp.name) / "edge" / name
+    jl(h / ".commandcode" / "projects" / "p" / "s.jsonl", rows)
+    return h
+
+
+def run_cc(h: Path, path="~/.commandcode/projects"):
+    cli_usage.clear_cache()
+    cfg = [{**CC_CFG, "usage_source": {"kind": "commandcode", "path": path}}]
+    return cli_usage.get_cli_usage(30, home=h, configs=cfg, proc_root=PROC)
+
+
+# S1: usage_source.path containment (resolve + HOME + per-kind allowlist root)
+cs = cli_usage.contained_source
+check("S1 path outside HOME rejected", cs("commandcode", "/etc", HOME), None)
+check("S1 path \"/\" rejected", cs("claude_code", "/", HOME), None)
+check("S1 path in HOME but outside the kind's root rejected",
+      (cs("commandcode", "~/.claude/projects", HOME), cs("antigravity", "~/.gemini", HOME)), (None, None))
+check("S1 \"..\" escaping the root rejected", cs("commandcode", "~/.commandcode/../.ssh", HOME), None)
+check("S1 relative path / HOME itself rejected", (cs("opencode", "x/opencode.db", HOME), cs("opencode", "~/", HOME)),
+      (None, None))
+check("S1 default paths accepted", [cs(k, p, HOME) == (HOME / p[2:]).resolve() for k, p in cli_usage.DEFAULT_PATHS.items()],
+      [True] * 4)
+check("S1 opencode state root accepted", cs("opencode", "~/.local/state/opencode/x.db", HOME),
+      (HOME / ".local/state/opencode/x.db").resolve())
+out_dir = Path(tmp.name) / "outside-root"
+(out_dir / "p").mkdir(parents=True)
+jl(out_dir / "p" / "x.jsonl", [{"timestamp": recent_iso(), "model": "LEAK-ROOT-LINK", "usage": {"inputTokens": 1}}])
+os.symlink(out_dir, HOME / ".commandcode" / "linked-root")
+check("S1 symlinked root resolving outside rejected", cs("commandcode", "~/.commandcode/linked-root", HOME), None)
+r = run_cc(HOME, "~/.commandcode/linked-root")
+check("S1 rejected custom path -> default path used (no data from outside)",
+      (card(r, "commandcode")["source"], "LEAK-ROOT-LINK" in json.dumps(r), card(r, "commandcode")["window"]["messages"]),
+      ("~/.commandcode/projects/*/*.jsonl", False, 2))
+r = run_cc(HOME, "/")
+check("S1 path \"/\" at runtime -> default path, no FS-wide scan", card(r, "commandcode")["source"],
+      "~/.commandcode/projects/*/*.jsonl")
+ah = Path(tmp.name) / "edge" / "agy_custom"
+(ah / "fake" / "log").mkdir(parents=True)
+(ah / "fake" / "log" / "sys.log").write_text("model: internal-hostname-prod.example user=admin\n")
+sqlite3.connect(ah / "fake" / "conversation_summaries.db").execute(
+    "CREATE TABLE conversation_summaries (conversation_id TEXT, step_count INT, last_modified_time TEXT)").connection.close()
+cli_usage.clear_cache()
+r = cli_usage.get_cli_usage(30, home=ah, configs=[{**AGY_CFG, "usage_source": {"kind": "antigravity", "path": str(ah / "fake")}}],
+                            proc_root=PROC)
+check("S1 antigravity custom path outside root: foreign log never read",
+      ("internal-hostname" in json.dumps(r), card(r, "antigravity")["reason_code"]), (False, "not_found"))
+warn = []
+check("S1 team: \"/\" and outside-root paths -> default + warning",
+      [team._usage_source({"kind": "claude_code", "path": p}, "t", warn) for p in ("/", "/etc/x", "~/.ssh")],
+      [{"kind": "claude_code", "path": None}] * 3)
+check("S1 team: warnings name the allowed roots", sum("~/.claude" in w for w in warn), 3)
+eh = Path(tmp.name) / "edge" / "enum"
+for i in range(12):
+    jl(eh / ".commandcode" / "projects" / f"p{i}" / "s.jsonl",
+       [{"timestamp": recent_iso(), "model": "m", "usage": {"inputTokens": 1}}])
+with patch.object(cli_usage, "MAX_SCAN", 5):
+    found, trunc = cli_usage._enum_jsonl(eh / ".commandcode" / "projects", False, 0, time.monotonic() + 30)
+check("S1 enumeration stops after MAX_SCAN candidates", (len(found) <= 5, trunc), (True, True))
+found, trunc = cli_usage._enum_jsonl(eh / ".commandcode" / "projects", True, 0, time.monotonic() - 1)
+check("S1 enumeration stops when the deadline has passed", (found, trunc), ([], True))
+
+# R4: symlinks are never followed
+sh = Path(tmp.name) / "edge" / "sym"
+(sh / ".commandcode" / "projects" / "p").mkdir(parents=True)
+outside = Path(tmp.name) / "outside.jsonl"
+jl(outside, [{"timestamp": recent_iso(), "model": "LEAKED-FROM-OUTSIDE", "usage": {"inputTokens": 7}}])
+os.symlink(outside, sh / ".commandcode" / "projects" / "p" / "link.jsonl")
+r = run_cc(sh)
+check("R4 symlinked jsonl file (commandcode) not read", "LEAKED-FROM-OUTSIDE" in json.dumps(r), False)
+s2 = Path(tmp.name) / "edge" / "sym2"
+(s2 / ".claude" / "projects").mkdir(parents=True)
+od = Path(tmp.name) / "outdir"
+jl(od / "deep" / "x.jsonl", [claude_msg("q", "s", "VIA-SYMLINK-DIR", NOW - 60, 3, 1)])
+os.symlink(od, s2 / ".claude" / "projects" / "lnk")
+cli_usage.clear_cache()
+r = cli_usage.get_cli_usage(30, home=s2, configs=[CL_CFG], proc_root=PROC)
+check("R4 symlinked dir under claude projects not traversed", "VIA-SYMLINK-DIR" in json.dumps(r), False)
+s3 = Path(tmp.name) / "edge" / "sym3"
+(s3 / "log").mkdir(parents=True)
+(Path(tmp.name) / "foreign.log").write_text("model: foreign-model-9\n")
+os.symlink(Path(tmp.name) / "foreign.log", s3 / "log" / "x.log")
+check("R4 symlinked antigravity log not read", cli_usage._agy_models(s3 / "log"), (None, []))
+
+# S2: extreme numbers never raise and never reach the JSON as NaN/Infinity
+NUM_CASES = {
+    "ts 1e30": '{"timestamp": 1e30, "model": "m", "usage": {"inputTokens": 1}}',
+    "ts 9e18": '{"timestamp": 9e18, "model": "m", "usage": {"inputTokens": 1}}',
+    "ts NaN": '{"timestamp": NaN, "model": "m", "usage": {"inputTokens": 1}}',
+    "ts year 9999": '{"timestamp": "9999-12-31T23:59:59Z", "model": "m", "usage": {"inputTokens": 1}}',
+    "tokens Infinity": '{"timestamp": "%s", "model": "m", "usage": {"inputTokens": Infinity}}' % recent_iso(),
+    "tokens 10^400": '{"timestamp": "%s", "model": "m", "usage": {"inputTokens": 1%s}}' % (recent_iso(), "0" * 400),
+    "cost Infinity": '{"timestamp": "%s", "model": "m", "usage": {"inputTokens": 1, "costUsd": Infinity}}' % recent_iso(),
+}
+for label, row in NUM_CASES.items():
+    try:
+        r = run_cc(cc_home(label.replace(" ", "_").replace("^", ""), [row]))
+        e = card(r, "commandcode")
+        got = (serializable(r), e["reason_code"])
+    except Exception as ex:   # noqa: BLE001 - the point is that nothing raises
+        got = (f"EXC {type(ex).__name__}", None)
+    check(f"S2 {label}: no exception, serializable, engine still served", got, (True, None))
+r = run_cc(cc_home("ts_mix", [NUM_CASES["ts 1e30"], NUM_CASES["ts NaN"],
+                              '{"timestamp": "%s", "model": "m", "usage": {"inputTokens": 5}}' % recent_iso()]))
+check("S2 bad timestamps dropped, good row kept", card(r, "commandcode")["window"]["messages"], 1)
+r = run_cc(cc_home("tok_inf", [NUM_CASES["tokens Infinity"], NUM_CASES["tokens 10^400"],
+                               '{"timestamp": "%s", "model": "m", "usage": {"inputTokens": 1e13}}' % recent_iso()]))
+check("S2 tokens Infinity / 10^400 / > 10^12 counted as 0", card(r, "commandcode")["window"]["input_tokens"], 0)
+r = run_cc(cc_home("cost_inf", [NUM_CASES["cost Infinity"]]))
+check("S2 cost Infinity -> null", (card(r, "commandcode")["window"]["cost_usd"], r["totals"]["cost_usd"]), (None, None))
+check("S2 _ts range: 1999 / now+2d rejected, ms epoch ok",
+      (cli_usage._ts("1999-12-31T00:00:00Z"), cli_usage._ts(NOW + 2 * 86400), round(cli_usage._ts(NOW * 1000))),
+      (None, None, round(NOW)))
+with patch.object(cli_usage, "COLLECTORS", {**cli_usage.COLLECTORS,
+                                            "commandcode": lambda *a: (_ for _ in ()).throw(OverflowError("x"))}):
+    cli_usage.clear_cache()
+    r = cli_usage.get_cli_usage(30, home=HOME, configs=CONFIGS, proc_root=PROC)
+check("S2 one engine raising OverflowError -> read_error card, others intact",
+      (card(r, "commandcode")["reason_code"], card(r, "claude")["window"]["messages"], serializable(r)),
+      ("read_error", 3, True))
+_orig_agg = cli_usage._aggregate
+
+
+def _boom_once(msgs, start_ts, dates, _n=[0]):
+    _n[0] += 1
+    if _n[0] == 1:
+        raise ArithmeticError("boom")
+    return _orig_agg(msgs, start_ts, dates)
+
+
+with patch.object(cli_usage, "_aggregate", _boom_once):
+    cli_usage.clear_cache()
+    r = cli_usage.get_cli_usage(30, home=HOME, configs=CONFIGS, proc_root=PROC)
+check("S2 _card failing (ArithmeticError) -> read_error card, endpoint still answers",
+      (r["engines"][0]["reason_code"], len(r["engines"]) == len(CONFIGS) + 1), ("read_error", True))
+
+# S3: model / provider / account strings
+r = run_cc(cc_home("model_long", ['{"timestamp": "%s", "model": "%s", "usage": {"inputTokens": 1}}'
+                                  % (recent_iso(), "A" * 5000)]))
+e = card(r, "commandcode")
+check("S3 model 5000 chars -> null", (e["by_model"][0]["model"], "A" * 81 in json.dumps(r)), (None, False))
+WEIRD = ["<script>alert(1)</script>", "gpt 5", "m\nX", "m\u202e", "x;rm", "m\"q", ""]
+check("S3 odd model strings -> null", [cli_usage._model(m) for m in WEIRD], [None] * len(WEIRD))
+check("S3 valid model ids kept", [cli_usage._model(m) for m in ("claude-opus-4-5", "moonshotai/kimi-k2:free",
+                                                               "gpt-5.1@2025", "anthropic/*", "x+y")],
+      ["claude-opus-4-5", "moonshotai/kimi-k2:free", "gpt-5.1@2025", "anthropic/*", "x+y"])
+r = run_cc(cc_home("model_weird", ['{"timestamp": "%s", "model": "evil prov/<b>x</b>", "usage": {"inputTokens": 1}}'
+                                   % recent_iso()]))
+check("S3 odd model+provider from a file -> null", (card(r, "commandcode")["by_model"][0]["model"],
+                                                     card(r, "commandcode")["by_model"][0]["provider"]), (None, None))
+wh = Path(tmp.name) / "edge" / "acct"
+(wh / ".claude" / "projects").mkdir(parents=True)
+(wh / ".claude" / "settings.json").write_text(json.dumps({"model": "opus <img src=x>"}))
+(wh / ".claude.json").write_text(json.dumps({"oauthAccount": {
+    "emailAddress": "a" * 120 + "@example.com", "organizationName": "Evil\u0007<b>Org</b>",
+    "organizationType": "claude team!!", "billingType": "stripe_subscription", "seatTier": "x" * 300}}))
+cli_usage.clear_cache()
+r = cli_usage.get_cli_usage(30, home=wh, configs=[CL_CFG], proc_root=PROC)
+check("S3 claude settings model / account fields validated", (card(r, "claude")["model"], card(r, "claude")["account"]),
+      (None, {"plan": None, "billing": "stripe_subscription", "seat_tier": None, "org": None, "email_masked": None}))
+check("S3 mask_email: > 120 chars or odd chars -> null",
+      (cli_usage.mask_email("b" * 115 + "@ex.com"), cli_usage.mask_email("a<b>@ex.com"), cli_usage.mask_email("ab@ex.com")),
+      (None, None, "a***@ex.com"))
+
+# R5: lines over MAX_LINE_BYTES skipped before json.loads
+lh = cc_home("long_line", ['{"timestamp": "%s", "model": "m", "usage": {"inputTokens": 2}, "pad": "%s"}'
+                           % (recent_iso(), "x" * 5000),
+                           '{"timestamp": "%s", "model": "m", "usage": {"inputTokens": 3}}' % recent_iso()])
+with patch.object(cli_usage, "MAX_LINE_BYTES", 1000):
+    r = run_cc(lh)
+check("R5 oversized line skipped (counted), next line parsed",
+      (card(r, "commandcode")["skipped_lines"], card(r, "commandcode")["window"]["input_tokens"]), (1, 3))
+cli_usage.clear_cache()
+
 
 # ---------------------------------------------------------------- router cache + endpoint
 from api.main import app  # noqa: E402

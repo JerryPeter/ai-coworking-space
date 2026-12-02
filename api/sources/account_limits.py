@@ -28,6 +28,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from api import config
+from api.sources import sanitize
 from api.sources.common import list_profiles, resolve_profile_home
 
 CACHE_TTL_S = 120.0        # per-provider usage snapshot + auth list + discovery
@@ -38,6 +39,8 @@ YAML_MAX = 4 * 1024 * 1024
 JSON_MAX = 32 * 1024 * 1024
 WARN_PCT = 70.0            # used% at/above -> "warning" (hampir habis)
 FULL_PCT = 100.0           # used% at/above -> "exhausted" (habis)
+USED_PCT_MAX = 1000.0      # used% above this (or NaN/Infinity) is treated as corrupt -> unknown; else clamped 0..100
+RESET_MAX_DAYS = 400       # resets_at must lie within now-1 day .. now+400 days, else null
 ENV_PASS = ("HOME", "LANG", "LC_ALL", "TMPDIR")   # copied from our env when set; nothing else is inherited
 CATEGORIES = ("session_5h", "rolling", "daily", "weekly", "monthly", "credits", "other")   # also the display order
 # Display names of well-known Hermes provider ids (generic vendor names; unknown ids show the id itself).
@@ -49,7 +52,6 @@ PROVIDER_LABELS = {
 }
 
 _PROVIDER = re.compile(r"^[a-z0-9][a-z0-9._-]{0,47}$")
-_EMAIL = re.compile(r"^[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}$")
 _ENV_NAME = re.compile(r"^[A-Z][A-Z0-9_]{2,63}$")
 _PLAIN_LABEL = re.compile(r"^[a-z][a-z0-9_-]{1,31}$")
 _SECRETISH = re.compile(r"^(sk|pk|rk|key|tok|ghp|gho|xox[a-z]?)[-_]|[0-9a-f]{16,}|[A-Za-z0-9]{24,}", re.I)
@@ -125,7 +127,7 @@ def safe_label(label) -> tuple:
     if not isinstance(label, str):
         return None, None
     s = label.strip()
-    if _EMAIL.match(s):
+    if sanitize.email(s):
         return "email", s
     if _ENV_NAME.match(s):
         return "api_key_env", s
@@ -179,20 +181,32 @@ def level(used) -> str:
     return "ok"
 
 
-def _iso(v) -> str | None:
+def _iso(v, lo: dt.timedelta | None = None, hi: dt.timedelta = dt.timedelta(days=1)) -> str | None:
+    """ISO timestamp inside [now - lo (default: 2000-01-01), now + hi], else None (never raises)."""
     if not isinstance(v, str) or len(v) > 40:
         return None
     try:
         d = dt.datetime.fromisoformat(v.replace("Z", "+00:00"))
-    except ValueError:
+        if d.tzinfo is None:
+            d = d.replace(tzinfo=dt.timezone.utc)
+        now = dt.datetime.now(dt.timezone.utc)
+        low = now - lo if lo is not None else dt.datetime(2000, 1, 1, tzinfo=dt.timezone.utc)
+        return d.isoformat() if low <= d <= now + hi else None
+    except (ValueError, OverflowError):
         return None
-    if d.tzinfo is None:
-        d = d.replace(tzinfo=dt.timezone.utc)
-    return d.isoformat()
+
+
+def _used(v) -> float | None:
+    """used_percent: finite, 0..USED_PCT_MAX (corrupt -> None), clamped to 0..100."""
+    f = sanitize.real(v)
+    if f is None or f < 0 or f > USED_PCT_MAX:
+        return None
+    return round(min(100.0, f), 1)
 
 
 def _text(v, n: int) -> str | None:
-    return v.strip()[:n] if isinstance(v, str) and v.strip() else None
+    """Free text from `hermes usage`: control characters stripped, whitespace collapsed, <= n chars."""
+    return sanitize.text(v, n)
 
 
 def _unavailable(code: str, reason: str | None = None) -> dict:
@@ -220,12 +234,12 @@ def parse_usage(status: str, rc, text: str) -> dict:
     windows = []
     raw_windows = data.get("windows")
     for w in raw_windows if isinstance(raw_windows, list) else []:
-        if not isinstance(w, dict) or not _text(w.get("label"), 60):
+        label = sanitize.name(w.get("label"), 60) if isinstance(w, dict) else None
+        if not label:
             continue
-        used = w.get("used_percent")
-        used = round(min(100.0, max(0.0, float(used))), 1) if isinstance(used, (int, float)) and used == used else None
-        resets = _iso(w.get("resets_at"))
-        label, detail = _text(w.get("label"), 60) or "", _text(w.get("detail"), 160)
+        used = _used(w.get("used_percent"))
+        resets = _iso(w.get("resets_at"), lo=dt.timedelta(days=1), hi=dt.timedelta(days=RESET_MAX_DAYS))
+        detail = _text(w.get("detail"), 160)
         windows.append({
             "label": label, "category": classify(label, detail), "used_percent": used,
             "remaining_percent": None if used is None else round(100.0 - used, 1),
@@ -234,13 +248,16 @@ def parse_usage(status: str, rc, text: str) -> dict:
             "status": level(used), "detail": detail,
         })
     windows.sort(key=lambda w: CATEGORIES.index(w["category"]))
-    details = [d.strip()[:120] for d in (data.get("details") or []) if isinstance(d, str) and d.strip()][:8]
+    raw_details = data.get("details") if isinstance(data.get("details"), list) else []
+    details = [d for d in (_text(x, 120) for x in raw_details[:32]) if d][:8]
     credits = None
     for d in details:
         m = _USD.search(d)
         if not m:
             continue
-        val = float(m.group(1).replace(",", ""))
+        val = sanitize.money(float(m.group(1).replace(",", "")))
+        if val is None:
+            continue
         if re.search(r"balance", d, re.I):
             credits = {**(credits or {}), "balance_usd": val}
         elif re.search(r"usage|used|spent", d, re.I):
@@ -248,8 +265,8 @@ def parse_usage(status: str, rc, text: str) -> dict:
     if not windows and not details:
         return _unavailable("no_windows", "Provider reported no limit windows")
     return {"available": True, "windows": windows, "details": details, "credits": credits,
-            "plan": _text(data.get("plan"), 60), "fetched_at": _iso(data.get("fetched_at")),
-            "source": _text(data.get("source"), 40), "unavailable_code": None, "unavailable_reason": None}
+            "plan": sanitize.name(data.get("plan"), 60), "fetched_at": _iso(data.get("fetched_at")),
+            "source": sanitize.ident(data.get("source"), 40), "unavailable_code": None, "unavailable_reason": None}
 
 
 # ------------------------------------------------------------------ cached fetches
@@ -381,9 +398,9 @@ def claude_identity(home: Path) -> dict | None:
     acct = (_json(home / ".claude.json") or {}).get("oauthAccount")
     if not isinstance(acct, dict):
         return None
-    email = acct.get("emailAddress") if isinstance(acct.get("emailAddress"), str) else None
-    return {"email": email if email and _EMAIL.match(email) else None,
-            "org": _text(acct.get("organizationName"), 80), "billing": _text(acct.get("billingType"), 40)}
+    return {"email": sanitize.email(acct.get("emailAddress")),
+            "org": sanitize.name(acct.get("organizationName"), 80),
+            "billing": sanitize.ident(acct.get("billingType"), 40)}
 
 
 def account_name(provider: str, creds: list, home: Path, mask: bool) -> dict:

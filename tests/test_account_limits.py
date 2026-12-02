@@ -36,13 +36,21 @@ def check(label, got, want):
     print(("PASS" if ok else "FAIL"), label, "" if ok else f"(got {got!r}, want {want!r})")
 
 
+def iso_in(seconds: float) -> str:
+    """UTC ISO timestamp `seconds` from now (fixtures stay inside the accepted resets_at/fetched_at range)."""
+    return time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(time.time() + seconds))
+
+
+RESET_SOON = iso_in(3 * 86400)
+
+
 def usage_json(provider, windows, details=(), reason=None, plan=None):
     return json.dumps({"provider": provider, "source": "x_api", "title": "Account limits", "plan": plan,
-                       "fetched_at": "2030-01-01T00:00:00+00:00", "windows": list(windows), "details": list(details),
+                       "fetched_at": iso_in(-60), "windows": list(windows), "details": list(details),
                        "unavailable_reason": reason})
 
 
-def win(label, used, resets: str | None = "2099-01-01T00:00:00+00:00", detail=None):
+def win(label, used, resets: str | None = RESET_SOON, detail=None):
     return {"label": label, "used_percent": used, "resets_at": resets, "detail": detail}
 
 
@@ -374,6 +382,68 @@ public_paths = [getattr(r, "path", "") for r in app.routes if getattr(r, "path",
 check("no /api/public route serves usage/accounts", any("usage" in p or "account" in p for p in public_paths), False)
 src = (Path(__file__).resolve().parent.parent / "api" / "sources" / "public_office.py").read_text()
 check("public_office source does not import account_limits", "account_limits" in src, False)
+
+# ------------------------------------------------------------------ security review rev2 (S2/S3 on account limits)
+from fastapi.responses import JSONResponse  # noqa: E402
+
+
+def one_window(**kw):
+    return P(usage_json("p", [{**win("Current week", 10.0), **kw}]))
+
+
+def ser_ok(obj) -> bool:
+    try:
+        JSONResponse(obj)
+        return True
+    except (ValueError, TypeError):
+        return False
+
+
+for label, raw in (("NaN", float("nan")), ("Infinity", float("inf")), ("-Infinity", float("-inf")),
+                   ("10^400", 10 ** 400), ("-5", -5), ("5000", 5000)):
+    txt = usage_json("p", [win("Current week", raw)])
+    try:
+        snap = P(txt)
+        got = (snap["windows"][0]["used_percent"], snap["windows"][0]["status"], ser_ok(snap))
+    except Exception as ex:   # noqa: BLE001 - parse_usage must never raise
+        got = (f"EXC {type(ex).__name__}", None, False)
+    check(f"S2 accounts used_percent {label} -> unknown, serializable", got, (None, "unknown", True))
+check("S2 accounts used_percent 150 (overage) -> clamped 100, exhausted",
+      (one_window(used_percent=150)["windows"][0]["used_percent"], one_window(used_percent=150)["windows"][0]["status"]),
+      (100.0, "exhausted"))
+check("S2 accounts resets_at far future / far past / garbage -> null",
+      [one_window(resets_at=v)["windows"][0]["resets_at"] for v in
+       ("9999-12-31T00:00:00+00:00", "1970-01-01T00:00:00Z", "2099-01-01T00:00:00+00:00", "not a date")],
+      [None, None, None, None])
+check("S2 accounts resets_at within range kept + resets_in_s > 0",
+      one_window(resets_at=RESET_SOON)["windows"][0]["resets_in_s"] > 0, True)
+check("S2 accounts fetched_at in the future -> null",
+      P(json.dumps({**json.loads(usage_json("p", [win("Weekly", 1.0)])), "fetched_at": "2999-01-01T00:00:00+00:00"}))
+      ["fetched_at"], None)
+big = P(usage_json("p", [], ["Credits balance: $" + "9" * 110]))
+check("S2 accounts credit amount above cap dropped, serializable", (big["credits"], ser_ok(big)), (None, True))
+check("S3 accounts window label with control chars / 200 chars / markup -> window dropped",
+      [len(one_window(label=v)["windows"]) for v in ("Week\x1b[31m", "W" * 200, "<b>week</b>", "Current week")],
+      [0, 0, 0, 1])
+d = one_window(detail="resets\ndaily\x00\u202e now " + "x" * 300)["windows"][0]["detail"]
+check("S3 accounts detail: control chars removed, <= 160 chars", (("\n" in d) or ("\x00" in d) or ("\u202e" in d), len(d) <= 160),
+      (False, True))
+check("S3 accounts plan/source validated",
+      (P(usage_json("p", [win("Weekly", 1.0)], plan="Pro <script>"))["plan"],
+       P(usage_json("p", [win("Weekly", 1.0)], plan="Claude Max (20x)"))["plan"]),
+      (None, "Claude Max (20x)"))
+check("S3 auth label: email > 120 chars not an email",
+      (al.safe_label("u" * 120 + "@example.com")[0], al.safe_label("user@example.com")), (None, ("email", "user@example.com")))
+idh = Path(tmp.name) / "rev2-id"
+idh.mkdir(parents=True, exist_ok=True)
+(idh / ".claude.json").write_text(json.dumps({"oauthAccount": {
+    "emailAddress": "a" * 130 + "@example.com", "organizationName": "Org\u0007<img src=x>", "billingType": "stripe sub; drop"}}))
+check("S3 ~/.claude.json identity: long email / odd org / odd billing -> null", al.claude_identity(idh),
+      {"email": None, "org": None, "billing": None})
+(idh / ".claude.json").write_text(json.dumps({"oauthAccount": {
+    "emailAddress": "user@example.com", "organizationName": "user@example.com's Organization", "billingType": "stripe_subscription"}}))
+check("S3 ~/.claude.json identity: normal values kept", al.claude_identity(idh),
+      {"email": "user@example.com", "org": "user@example.com's Organization", "billing": "stripe_subscription"})
 
 tmp.cleanup()
 print(f"{checks - failed}/{checks} passed")

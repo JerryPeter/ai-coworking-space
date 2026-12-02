@@ -590,6 +590,13 @@ interface UsageAccounts {
 }
 ```
 
+Validation (rev2 t_8e7d1ef2, `api/sources/sanitize.py`): `used_percent` must be a finite number in 0..1000 (else
+`null` + status `unknown`) and is clamped to 0..100; `resets_at` must lie within now-1 day..now+400 days and
+`fetched_at` within 2000-01-01..now+1 day (else `null`); window `label` / `plan` / account `org` must match
+`[\w .,'&()@+/:#-]{1,80}` (60 for label/plan; a window with an invalid label is dropped); `detail`, `details[]` and
+`unavailable_reason` have control characters removed and are length-capped; emails must be plain addresses of
+at most 120 characters; credit amounts must be finite and <= 1e9.
+
 ## 12c. `GET /api/graphify/{stats,top-nodes,findings}`, `POST /api/graphify/update`
 
 Auth: yes. Knowledge-graph page (`api/sources/graphify.py`). 404 = graph.json not generated yet. Each

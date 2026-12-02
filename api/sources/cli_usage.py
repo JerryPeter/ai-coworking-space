@@ -5,6 +5,12 @@ titles, absolute paths, cwd, project folder names, session ids, account uuids, f
 SQLite sources are opened `mode=ro` + `PRAGMA query_only` + an authorizer that allows reading only the
 tables (and for Antigravity only the columns) listed below, so tables holding credentials can't be read.
 Parsed files are cached per (path, size, mtime_ns); see get_cli_usage().
+
+Hardening (security review t_8e7d1ef2): a usage_source path must resolve inside HOME and inside the kind's
+ALLOWED_ROOTS, otherwise the default path is used; symlinked files/dirs are never followed; enumeration stops
+at the time budget or after MAX_FILES*4 candidates; numbers go through api.sources.sanitize (finite, capped,
+timestamps 2000..now+1 day) and model/provider/account strings through its validators; one engine failing
+(including OverflowError) yields a read_error card instead of failing the endpoint.
 """
 import datetime as dt
 import json
@@ -16,7 +22,11 @@ import time
 import urllib.parse
 from pathlib import Path
 
+from api.sources import sanitize
+
 MAX_FILES = 500                      # newest jsonl files parsed per engine
+MAX_SCAN = MAX_FILES * 4             # candidate files enumerated per engine before giving up (truncated=true)
+MAX_LINE_BYTES = 4 * 1024 * 1024     # longer jsonl lines are skipped before json.loads (skipped_lines)
 MAX_FILE_BYTES = 64 * 1024 * 1024    # larger files are skipped (truncated=true)
 TIME_BUDGET_S = 10.0                 # total parse budget per call (truncated=true when hit)
 OPENCODE_ROW_LIMIT = 50000
@@ -31,6 +41,13 @@ DEFAULT_PATHS = {
     "opencode": "~/.local/share/opencode/opencode.db",
     "commandcode": "~/.commandcode/projects",
     "antigravity": "~/.gemini/antigravity-cli",
+}
+# usage_source.path (custom or default) must resolve to one of these roots of its kind (and inside HOME).
+ALLOWED_ROOTS = {
+    "claude_code": ("~/.claude",),
+    "opencode": ("~/.local/share/opencode", "~/.local/state/opencode"),
+    "commandcode": ("~/.commandcode",),
+    "antigravity": ("~/.gemini/antigravity-cli",),
 }
 SOURCE_SUFFIX = {"claude_code": "/**/*.jsonl", "opencode": "", "commandcode": "/*/*.jsonl",
                  "antigravity": "/conversation_summaries.db"}
@@ -53,17 +70,32 @@ class _Budget(Exception):
 
 
 def mask_email(email) -> str | None:
-    """alice@example.com -> a***@example.com (None for anything that isn't an email)."""
-    if not isinstance(email, str) or email.count("@") != 1:
+    """alice@example.com -> a***@example.com (None for anything that isn't a plain email <= 120 chars)."""
+    if sanitize.email(email) is None:
         return None
     local, domain = email.split("@")
-    if not local or not domain:
-        return None
     return f"{local[0]}***@{domain}"
 
 
 def _expand(p: str, home: Path) -> Path:
     return home / p[2:] if p.startswith("~/") else Path(p)
+
+
+def contained_source(kind: str, p, home: Path) -> Path | None:
+    """Resolved usage path when it stays inside HOME and inside one of ALLOWED_ROOTS[kind] after resolving
+    symlinks and "..", else None (relative paths, "/", other folders, links pointing out of the root)."""
+    roots = ALLOWED_ROOTS.get(kind)
+    if not roots or not isinstance(p, str) or not p or "\0" in p or not (p.startswith("~/") or p.startswith("/")):
+        return None
+    try:
+        home_r = Path(home).resolve()
+        target = _expand(p, Path(home)).resolve()
+        allowed = [_expand(r, Path(home)).resolve() for r in roots]
+    except (OSError, RuntimeError, ValueError):
+        return None
+    if not target.is_relative_to(home_r) or target == home_r:
+        return None
+    return target if any(target.is_relative_to(r) and r.is_relative_to(home_r) for r in allowed) else None
 
 
 def _display(p: str) -> str:
@@ -103,10 +135,12 @@ def clear_cache() -> None:
 
 
 def _ts(v) -> float | None:
-    """ISO string (Z / +00:00, ns precision allowed) or epoch ms -> epoch seconds."""
-    if isinstance(v, (int, float)) and not isinstance(v, bool):
-        return v / 1000.0 if v > 1e11 else float(v)
-    if not isinstance(v, str) or not v:
+    """ISO string (Z / +00:00, ns precision allowed) or epoch s/ms -> epoch seconds within
+    2000-01-01 .. now + 1 day; NaN/Infinity/overflow/out-of-range -> None."""
+    f = sanitize.real(v)
+    if f is not None:
+        return sanitize.epoch(f / 1000.0 if f > 1e11 else f)
+    if not isinstance(v, str) or not v or len(v) > 64:
         return None
     s = v.strip().replace(" ", "T", 1).replace("Z", "+00:00")
     m = re.match(r"^(.*T\d\d:\d\d:\d\d)(\.\d+)?(.*)$", s)
@@ -114,19 +148,16 @@ def _ts(v) -> float | None:
         s = m.group(1) + m.group(2)[:7] + m.group(3)   # fromisoformat takes <= 6 fraction digits
     try:
         d = dt.datetime.fromisoformat(s)
-    except ValueError:
+        if d.tzinfo is None:
+            d = d.replace(tzinfo=dt.timezone.utc)
+        return sanitize.epoch(d.timestamp())
+    except (ValueError, OverflowError):
         return None
-    if d.tzinfo is None:
-        d = d.replace(tzinfo=dt.timezone.utc)
-    return d.timestamp()
 
 
-def _int(v) -> int:
-    return int(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0 else 0
-
-
-def _num(v) -> float | None:
-    return float(v) if isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0 else None
+_int = sanitize.count     # finite, > 0, <= 10^12, else 0
+_num = sanitize.money     # finite, >= 0, <= 10^9, else None
+_model = sanitize.ident   # ^[A-Za-z0-9._:/@*+-]{1,80}$, else None
 
 
 def _read_json(path: Path) -> dict | None:
@@ -140,12 +171,25 @@ def _read_json(path: Path) -> dict | None:
 
 
 def _lines(path: Path, needles: tuple, deadline: float):
-    """Lines of a jsonl file that contain one of `needles` (cheap prefilter before json.loads)."""
+    """Lines of a jsonl file that contain one of `needles` (cheap prefilter before json.loads). A line longer
+    than MAX_LINE_BYTES is never held in memory whole: it is drained in chunks and yielded as b"" so the
+    parser counts it as a skipped (unparseable) line."""
     with path.open("rb") as f:
-        for n, raw in enumerate(f):
+        n = 0
+        while True:
+            raw = f.readline(MAX_LINE_BYTES + 1)
+            if not raw:
+                return
+            n += 1
             if n % 2000 == 0 and time.monotonic() > deadline:
                 raise _Budget()
-            if any(x in raw for x in needles):
+            if len(raw) > MAX_LINE_BYTES:
+                while raw and not raw.endswith(b"\n"):       # drain the rest of the oversized line
+                    raw = f.readline(MAX_LINE_BYTES)
+                    if time.monotonic() > deadline:
+                        raise _Budget()
+                yield b""
+            elif any(x in raw for x in needles):
                 yield raw
 
 
@@ -175,9 +219,11 @@ def _parse_claude_file(path: Path, deadline: float) -> dict:
         m = d.get("message")
         if d.get("type") != "assistant" or not isinstance(m, dict) or not isinstance(m.get("usage"), dict):
             continue
-        model = m.get("model") if isinstance(m.get("model"), str) else None
+        if m.get("model") == "<synthetic>":
+            continue
+        model = _model(m.get("model"))
         ts = _ts(d.get("timestamp"))
-        if model == "<synthetic>" or ts is None:
+        if ts is None:
             continue
         u = m["usage"]
         mid = m.get("id") if isinstance(m.get("id"), str) else d.get("requestId")
@@ -203,8 +249,8 @@ def _parse_commandcode_file(path: Path, deadline: float) -> dict:
         ts = _ts(d.get("timestamp"))
         if ts is None:
             continue
-        model = d.get("model") if isinstance(d.get("model"), str) else None
-        provider = model.split("/", 1)[0] if model and "/" in model else None
+        model = _model(d.get("model"))
+        provider = _model(model.split("/", 1)[0]) if model and "/" in model else None
         key = d.get("id") if isinstance(d.get("id"), str) else f"{path}:{n}"
         msgs[key] = _msg(ts, model, provider, _int(u.get("inputTokens")), _int(u.get("outputTokens")),
                          _int(u.get("cacheReadTokens")), _int(u.get("cacheWriteTokens")),
@@ -267,8 +313,7 @@ def _parse_opencode_db(path: Path) -> dict:
             skipped += 1
             continue
         # reasoning tokens are billed as output, so they count as output here
-        msgs[str(rid)] = _msg(ts, model if isinstance(model, str) else None,
-                              provider if isinstance(provider, str) else None,
+        msgs[str(rid)] = _msg(ts, _model(model), _model(provider),
                               _int(tok.get("input")), _int(tok.get("output")) + _int(tok.get("reasoning")),
                               _int(cache.get("read")), _int(cache.get("write")), _num(d.get("cost")),
                               str(sid))
@@ -287,10 +332,15 @@ def _parse_agy_db(path: Path) -> dict:
 
 
 def _agy_models(logdir: Path) -> tuple[str | None, list[str]]:
-    """Model ids from the newest Antigravity logs (regex tokens only, tail of each file)."""
+    """Model ids from the newest Antigravity logs (regex tokens only, tail of each file). Symlinked log
+    dirs/files are skipped (R4)."""
+    if logdir.is_symlink() or not logdir.is_dir():
+        return None, []
     try:
-        files = sorted((p for p in logdir.glob("*.log") if p.is_file()),
-                       key=lambda p: p.stat().st_mtime, reverse=True)[:AGY_LOG_SCAN_MAX]
+        with os.scandir(logdir) as it:
+            ents = [(e.stat(follow_symlinks=False).st_mtime, Path(e.path)) for e in it
+                    if e.name.endswith(".log") and not e.is_symlink() and e.is_file(follow_symlinks=False)]
+        files = [p for _, p in sorted(ents, key=lambda x: x[0], reverse=True)[:AGY_LOG_SCAN_MAX]]
     except OSError:
         return None, []
     counts: dict = {}
@@ -307,7 +357,7 @@ def _agy_models(logdir: Path) -> tuple[str | None, list[str]]:
             continue
         budget -= len(text)
         found = [m for m in _AGY_MODEL.findall(text)
-                 if m not in _AGY_MODEL_SKIP and (re.search(r"\d", m) or "-" in m)]
+                 if m not in _AGY_MODEL_SKIP and (re.search(r"\d", m) or "-" in m) and _model(m)]
         hits += bool(found)
         for m in found:
             counts[m] = counts.get(m, 0) + 1
@@ -317,18 +367,49 @@ def _agy_models(logdir: Path) -> tuple[str | None, list[str]]:
     return active, others
 
 
-def _jsonl_files(root: Path, pattern: str, parser, name: str, start_ts: float, deadline: float):
-    """Parse the newest jsonl files touched since start_ts -> (results oldest-first, truncated)."""
-    found = []
-    for p in (root.rglob(pattern) if pattern.startswith("**") else root.glob(pattern)):
+def _enum_jsonl(root: Path, recursive: bool, start_ts: float, deadline: float) -> tuple[list, bool]:
+    """[(mtime_ns, size, path)] of regular *.jsonl files touched since start_ts: anywhere under root
+    (recursive) or exactly root/*/*.jsonl. Symlinked files and dirs are never followed (R4). Stops at the
+    deadline or after MAX_SCAN candidates -> (found, truncated)."""
+    found, stack, seen, visited = [], [(str(root), 0)], 0, 0
+    while stack:
+        d, depth = stack.pop()
+        if time.monotonic() > deadline:
+            return found, True
         try:
-            st = p.stat()
+            with os.scandir(d) as it:
+                for e in it:
+                    visited += 1
+                    if visited % 256 == 0 and time.monotonic() > deadline:
+                        return found, True
+                    if e.is_symlink():
+                        continue
+                    if e.is_dir(follow_symlinks=False):
+                        if recursive or depth == 0:
+                            stack.append((e.path, depth + 1))
+                        continue
+                    if not e.name.endswith(".jsonl") or not (recursive or depth == 1) \
+                            or not e.is_file(follow_symlinks=False):
+                        continue
+                    seen += 1
+                    if seen > MAX_SCAN:
+                        return found, True
+                    try:
+                        st = e.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    if st.st_mtime >= start_ts:
+                        found.append((st.st_mtime_ns, st.st_size, Path(e.path)))
         except OSError:
             continue
-        if p.is_file() and st.st_mtime >= start_ts:
-            found.append((st.st_mtime_ns, st.st_size, p))
+    return found, False
+
+
+def _jsonl_files(root: Path, pattern: str, parser, name: str, start_ts: float, deadline: float):
+    """Parse the newest jsonl files touched since start_ts -> (results oldest-first, truncated)."""
+    found, truncated = _enum_jsonl(root, pattern.startswith("**"), start_ts, deadline)
     found.sort(key=lambda x: x[0], reverse=True)
-    truncated = len(found) > MAX_FILES
+    truncated = truncated or len(found) > MAX_FILES
     results = []
     for mtime_ns, size, p in found[:MAX_FILES]:
         if size > MAX_FILE_BYTES:
@@ -363,13 +444,12 @@ def _collect_claude(root: Path, home: Path, start_ts: float, deadline: float) ->
     oauth = (_read_json(home / ".claude.json") or {}).get("oauthAccount")
     account = None
     if isinstance(oauth, dict):
-        pick = lambda k: oauth.get(k) if isinstance(oauth.get(k), str) else None  # noqa: E731
-        account = {"plan": pick("organizationType"), "billing": pick("billingType"),
-                   "seat_tier": pick("seatTier"), "org": pick("organizationName"),
+        account = {"plan": _model(oauth.get("organizationType"), 40), "billing": _model(oauth.get("billingType"), 40),
+                   "seat_tier": _model(oauth.get("seatTier"), 40), "org": sanitize.name(oauth.get("organizationName")),
                    "email_masked": mask_email(oauth.get("emailAddress"))}
     return {"msgs": list(msgs.values()), "costs": costs, "truncated": truncated,
             "skipped": sum(r["skipped"] for r in results), "account": account,
-            "model": model if isinstance(model, str) else None, "provider": "anthropic"}
+            "model": _model(model), "provider": "anthropic"}
 
 
 def _collect_commandcode(root: Path, home: Path, start_ts: float, deadline: float) -> dict:
@@ -383,25 +463,24 @@ def _collect_commandcode(root: Path, home: Path, start_ts: float, deadline: floa
     cfg = _read_json(home / ".commandcode" / "config.json") or {}
     model, provider = cfg.get("model"), cfg.get("provider")
     return {"msgs": list(msgs.values()), "truncated": truncated, "skipped": sum(r["skipped"] for r in results),
-            "model": model if isinstance(model, str) else None,
-            "provider": provider if isinstance(provider, str) else None}
+            "model": _model(model), "provider": _model(provider)}
 
 
 def _collect_opencode(path: Path, home: Path, start_ts: float, deadline: float) -> dict:
-    if not path.is_file():
+    if path.is_symlink() or not path.is_file():
         return {"reason_code": "not_found"}
     wal = path.with_name(path.name + "-wal")      # WAL writes don't touch the main file's mtime
     r = _cached("opencode", path, _stat_key(path, wal), _parse_opencode_db)
     from api.sources import usage   # lazy: keeps this module importable on its own
     om = usage.opencode_model(home / ".local" / "state" / "opencode" / "model.json")
-    return {"msgs": list(r["msgs"].values()), "skipped": r["skipped"], "model": om.get("model"),
-            "provider": om.get("provider"),
+    return {"msgs": list(r["msgs"].values()), "skipped": r["skipped"], "model": _model(om.get("model")),
+            "provider": _model(om.get("provider")),
             "truncated": len(r["msgs"]) + r["skipped"] >= OPENCODE_ROW_LIMIT}
 
 
 def _collect_antigravity(root: Path, home: Path, start_ts: float, deadline: float) -> dict:
     db = root / "conversation_summaries.db"
-    if not db.is_file():
+    if db.is_symlink() or not db.is_file():
         return {"reason_code": "not_found"}
     wal = db.with_name(db.name + "-wal")
     r = _cached("antigravity", db, _stat_key(db, wal), _parse_agy_db)
@@ -519,16 +598,20 @@ def _openclaw(home: Path, start_ts: float, dates: list) -> dict | None:
     keys = list(defaults["models"]) if isinstance(defaults.get("models"), dict) else []
     meta = cfg.get("meta") if isinstance(cfg.get("meta"), dict) else {}
     ver = meta.get("lastTouchedVersion")
-    sessions = [p for p in (home / ".openclaw" / "agents").glob("*/sessions/*.jsonl") if ".deleted." not in p.name]
-    src = {"tokens_available": False, "reason_code": "no_usage", "model": model if isinstance(model, str) else None,
-           "models": [k[:80] for k in keys if isinstance(k, str)][:20]}
+    sessions = [p for p in (home / ".openclaw" / "agents").glob("*/sessions/*.jsonl")
+                if ".deleted." not in p.name and not p.is_symlink()][:100000]
+    src = {"tokens_available": False, "reason_code": "no_usage", "model": _model(model),
+           "models": [k for k in keys if _model(k)][:20]}
     base = {"id": OPENCLAW["id"], "name": OPENCLAW["name"], "color": OPENCLAW["color"],
             "glyph": OPENCLAW["glyph"], "shape": OPENCLAW["shape"], "builtin": None, "registry": False,
-            "installed": True, "version": ver if isinstance(ver, str) else None, "status": "unknown",
+            "installed": True, "version": _model(ver, 40), "status": "unknown",
             "detail_code": "not_registered", "source": "~/.openclaw/agents/*/sessions/*.jsonl"}
     card = _card(base, None, src, start_ts, dates)
     card["activity"] = {"conversations": len(sessions), "steps": None} if sessions else None
     return card
+
+
+_ENGINE_ERRORS = (OSError, sqlite3.Error, ValueError, KeyError, TypeError, ArithmeticError)
 
 
 def get_cli_usage(days: int = 30, *, home=None, configs=None, proc_root=None) -> dict:
@@ -547,20 +630,33 @@ def get_cli_usage(days: int = 30, *, home=None, configs=None, proc_root=None) ->
         kind = _kind(cfg)
         us = cfg.get("usage_source") if isinstance(cfg.get("usage_source"), dict) else {}
         spath = (us.get("path") if us.get("kind") == kind else None) or DEFAULT_PATHS.get(kind)
+        # S1: custom path outside HOME / the kind's roots -> default path; default outside too -> not_found
+        target = contained_source(kind, spath, home) if kind else None
+        if kind and target is None and spath != DEFAULT_PATHS.get(kind):
+            spath = DEFAULT_PATHS.get(kind)
+            target = contained_source(kind, spath, home)
         if kind is None:
             src = {"reason_code": "no_usage_source"}
+        elif target is None:
+            src = {"reason_code": "not_found"}
         else:
             try:
-                src = COLLECTORS[kind](_expand(spath, home), home, start_ts, deadline)
-            except (OSError, sqlite3.Error, ValueError, KeyError, TypeError):
+                src = COLLECTORS[kind](target, home, start_ts, deadline)
+            except _ENGINE_ERRORS:
                 src = {"reason_code": "read_error"}
         base = {"id": rec["id"], "name": rec["name"], "color": rec["color"], "glyph": rec["glyph"],
                 "shape": rec["shape"], "builtin": rec["builtin"], "registry": True,
                 "installed": rec["installed"], "version": engines.cached_version(rec["bin_path"], cfg["version_args"]),
                 "status": rec["status"], "detail_code": rec["detail_code"],
                 "source": _display(spath) + SOURCE_SUFFIX.get(kind, "") if spath else None}
-        cards.append(_card(base, kind, src, start_ts, dates))
-    oc = _openclaw(home, start_ts, dates)
+        try:
+            cards.append(_card(base, kind, src, start_ts, dates))
+        except _ENGINE_ERRORS:         # S2: one broken engine never fails the endpoint
+            cards.append(_card(base, kind, {"reason_code": "read_error"}, start_ts, dates))
+    try:
+        oc = _openclaw(home, start_ts, dates)
+    except _ENGINE_ERRORS:
+        oc = None
     if oc:
         cards.append(oc)
     return _summary(cards, dates, days)
