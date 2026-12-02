@@ -180,7 +180,13 @@ check("claude: model from settings, others seen", (c["model"], sorted(c["models"
 check("claude: account (masked email, allowlisted keys)", c["account"],
       {"plan": "claude_team", "billing": "stripe_subscription", "seat_tier": "standard", "org": "Acme",
        "email_masked": "a***@example.com"})
-check("claude: source generic", c["source"], "~/.claude/projects/*/*.jsonl")
+check("claude: source generic", c["source"], "~/.claude/projects/**/*.jsonl")
+# no configured model: most-used model of the window wins over the newest single message
+_fm = [cli_usage._msg(NOW - 300 + i, "main-model", "p", 1, 1, 0, 0, None, "s") for i in range(3)]
+_fm.append(cli_usage._msg(NOW - 10, "side-model", "p", 1, 1, 0, 0, None, "s"))
+_fc = cli_usage._card({"id": "x"}, "claude_code", {"msgs": _fm}, NOW - 86400, [])
+check("fallback model = most-used in window, newest listed as other", (_fc["model"], _fc["models"]),
+      ("main-model", ["side-model"]))
 check("claude: flags", (c["available"], c["tokens_available"], c["reason_code"], c["registry"]),
       (True, True, None, True))
 o = card(res, "opencode")
@@ -334,7 +340,7 @@ check("team: usage_source warnings", sum("usage_source" in w for w in warn), 4)
 alt = [{**CONFIGS[0], "usage_source": {"kind": "claude_code", "path": "/abs/not/here"}}]
 r4 = cli_usage.get_cli_usage(30, home=HOME, configs=alt, proc_root=PROC)
 check("custom absolute path never shown", (card(r4, "claude")["source"], card(r4, "claude")["reason_code"]),
-      ("(custom path)/*/*.jsonl", "not_found"))
+      ("(custom path)/**/*.jsonl", "not_found"))
 
 # ---------------------------------------------------------------- router cache + endpoint
 from api.main import app  # noqa: E402

@@ -194,7 +194,7 @@ function UStat({ v, l, title, small }: { v: ReactNode; l: string; title?: string
   return (
     <div className="agent-stat" title={title} style={{ minWidth: 0 }}>
       <div className={`v${na ? " na" : ""}`} style={small && !na ? { fontSize: "var(--text-sm)", overflowWrap: "anywhere" } : undefined}>{na ? t("views.na") : v}</div>
-      <div className="l">{l}</div>
+      <div className="l" title={l} style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{l}</div>
     </div>
   );
 }
@@ -249,9 +249,10 @@ function CliTiles({ data, loading }: { data?: CliUsage; loading: boolean }) {
   );
 }
 
-function EngineUsageCard({ e }: { e: CliUsageEngine }) {
+function EngineUsageCard({ e, version, compact }: { e: CliUsageEngine; version?: string | null; compact?: boolean }) {
   const w = e.window;
   const a = e.account;
+  const ver = e.version ?? version ?? null;
   // Plan + org only; the masked email stays in the tooltip, never in the card text.
   const acct = a ? [a.plan, a.org].filter(Boolean).join(" · ") || a.billing : null;
   const partial = e.truncated || e.skipped_lines > 0;
@@ -265,20 +266,19 @@ function EngineUsageCard({ e }: { e: CliUsageEngine }) {
   return (
     <div className="agent-card engine-usage" id={`cli-usage-${e.id}`} style={{ ["--agent-c" as string]: e.color.dark }} aria-label={e.name}>
       <div className="agent-head">
-        <EngineGlyph e={e} size={56} />
+        <EngineGlyph e={e} size={compact ? 40 : 56} />
         <div className="agent-namebox">
-          <div className="agent-name truncate" title={e.name}>{e.name}</div>
+          <div className="agent-name" style={{ whiteSpace: "normal", overflowWrap: "break-word", fontSize: "clamp(14px, 4vw, 18px)" }} title={e.name}>{e.name}</div>
           <div>
-            {e.version
-              ? <span className="tool-tag engine-tag" title={t("views.engine.version")}>v{e.version}</span>
+            {ver
+              ? <span className="tool-tag engine-tag" title={t("views.engine.version")}>v{ver}</span>
               : <span className="meta-chip muted" title={t("views.engine.version")}>—</span>}
           </div>
         </div>
-        {e.registry
-          ? <StatusBadge status={engineBadge(e.status).status} />
-          : <span className="meta-chip muted" style={{ whiteSpace: "nowrap" }}>{t("insights.cli.notRegistered")}</span>}
+        {e.registry && <StatusBadge status={engineBadge(e.status).status} />}
       </div>
       <div className="row" style={{ flexWrap: "wrap", minWidth: 0 }}>
+        {!e.registry && <span className="meta-chip muted">{t("insights.cli.notRegistered")}</span>}
         {e.model
           ? <span className="meta-chip truncate" style={{ maxWidth: "100%" }} title={e.model}>{e.model}</span>
           : <span className="meta-chip muted">{t("insights.cli.modelNa")}</span>}
@@ -385,6 +385,10 @@ function CliModelTable({ data }: { data: CliUsage }) {
 
 function CliAgentsSection({ mobile }: { mobile: boolean }) {
   const cli = useApi(endpoints.cliUsage, 60_000);
+  // /api/usage/cli only reads the engines' version cache (no probe of its own); right after a service start that
+  // cache can be cold, so fall back to the existing authenticated /api/engines feed (same one the Dashboard polls).
+  const eng = useApi(endpoints.engines, 60_000);
+  const verOf = (id: string) => eng.data?.engines.find((x) => x.id === id)?.version ?? null;
   const [tab, setTab] = useState<"daily" | "model">("daily");
   const c = cli.data;
   const days = c?.window_days ?? 30;
@@ -401,7 +405,7 @@ function CliAgentsSection({ mobile }: { mobile: boolean }) {
     );
     return (
       <>
-        <div className="agent-grid" style={CLI_GRID}>{c.engines.map((e) => <EngineUsageCard key={e.id} e={e} />)}</div>
+        <div className="agent-grid" style={CLI_GRID}>{c.engines.map((e) => <EngineUsageCard key={e.id} e={e} compact={mobile} version={e.registry ? verOf(e.id) : null} />)}</div>
         <div className="eyebrow">{t("insights.cli.dailyByEngine", { n: days })}</div>
         {mobile ? (
           <>

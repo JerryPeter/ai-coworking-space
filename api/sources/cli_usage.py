@@ -32,7 +32,7 @@ DEFAULT_PATHS = {
     "commandcode": "~/.commandcode/projects",
     "antigravity": "~/.gemini/antigravity-cli",
 }
-SOURCE_SUFFIX = {"claude_code": "/*/*.jsonl", "opencode": "", "commandcode": "/*/*.jsonl",
+SOURCE_SUFFIX = {"claude_code": "/**/*.jsonl", "opencode": "", "commandcode": "/*/*.jsonl",
                  "antigravity": "/conversation_summaries.db"}
 COST_KIND = {"claude_code": "estimate", "opencode": "reported", "commandcode": "reported", "antigravity": None}
 OPENCODE_TABLES = ("session_message", "session_v2")
@@ -491,7 +491,11 @@ def _card(base: dict, kind: str | None, src: dict, start_ts: float, dates: list)
     msgs = src.get("msgs") or []
     last = max((m["ts"] for m in msgs), default=src.get("last_ts"))
     seen = [r["model"] for r in agg["by_model"] if r["model"]]
-    model = src.get("model") or (max(msgs, key=lambda m: m["ts"])["model"] if msgs else None)
+    # No configured model: the window's most-used model (by messages), not the newest message's — a single
+    # sub-agent or side call on another model would otherwise be shown as the engine's model.
+    top = max((r for r in agg["by_model"] if r["model"]), key=lambda r: r["messages"], default=None)
+    model = src.get("model") or (top["model"] if top else None) or \
+        (max(msgs, key=lambda m: m["ts"])["model"] if msgs else None)
     models = [m for m in dict.fromkeys(seen + (src.get("models") or [])) if m != model]
     return {**base, "model": model, "provider": src.get("provider"), "models": models,
             "account": src.get("account"), "tokens_available": bool(tokens), "available": available,
