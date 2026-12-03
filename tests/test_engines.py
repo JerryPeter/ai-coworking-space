@@ -87,13 +87,30 @@ check("env: fixed values", (penv["TERM"], penv["NO_COLOR"], penv["CI"]), ("dumb"
 check("env: exact allowlist", sorted(engines.PROBE_ENV_KEYS), sorted([
     "HOME", "LANG", "LC_ALL", "TMPDIR", "PATH", "TERM", "NO_COLOR", "CI", "DO_NOT_TRACK",
     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "OPENCODE_DISABLE_AUTOUPDATE", "AGY_CLI_DISABLE_AUTO_UPDATE",
-    "CMD_LOCAL_ONLY"]))
+    "CMD_LOCAL_ONLY", "COMMANDCODE_SKIP_UPDATES"]))
 check("env R-4: telemetry/update switches set",
       {k: penv.get(k) for k in ("DO_NOT_TRACK", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
-                                "OPENCODE_DISABLE_AUTOUPDATE", "AGY_CLI_DISABLE_AUTO_UPDATE", "CMD_LOCAL_ONLY")},
+                                "OPENCODE_DISABLE_AUTOUPDATE", "AGY_CLI_DISABLE_AUTO_UPDATE", "CMD_LOCAL_ONLY",
+                                "COMMANDCODE_SKIP_UPDATES")},
       {"DO_NOT_TRACK": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "OPENCODE_DISABLE_AUTOUPDATE": "1",
-       "AGY_CLI_DISABLE_AUTO_UPDATE": "true", "CMD_LOCAL_ONLY": "1"})
-check("env R-4: undocumented COMMANDCODE_SKIP_UPDATES not set", "COMMANDCODE_SKIP_UPDATES" in penv, False)
+       "AGY_CLI_DISABLE_AUTO_UPDATE": "true", "CMD_LOCAL_ONLY": "1", "COMMANDCODE_SKIP_UPDATES": "1"})
+# R-4b: COMMANDCODE_SKIP_UPDATES is documented at https://commandcode.ai/docs/settings (defence in depth)
+check("env R-4b: COMMANDCODE_SKIP_UPDATES wins over the source",
+      engines.probe_env({"COMMANDCODE_SKIP_UPDATES": "0"})["COMMANDCODE_SKIP_UPDATES"], "1")
+# R-4b: `commandcode --version` measured 6.67 s on a cold cache under load -> 10 s probe timeout
+check("timeout R-4b: VERSION_TIMEOUT is 10 s", engines.VERSION_TIMEOUT, 10.0)
+_deadlines: list = []
+
+
+def _deadline_reader(fd, cap, deadline):
+    _deadlines.append(deadline - time.monotonic())
+    return b"x 1.0.0\n", False
+
+
+with patch.object(engines, "_read_capped", _deadline_reader):
+    engines.run_version("/bin/true", ["--version"])
+check("timeout R-4b: run_version default deadline = VERSION_TIMEOUT (9..10 s)",
+      len(_deadlines) == 1 and 9.0 < _deadlines[0] <= 10.0, True)
 check("env R-4: fixed values win over the source", engines.probe_env({"DO_NOT_TRACK": "0", "HOME": "/h"})["DO_NOT_TRACK"],
       "1")
 # R-4: probe cwd = HOME, never the service directory
@@ -229,12 +246,13 @@ with tempfile.TemporaryDirectory() as d:
               engines.run_version(str(bindir / "envcli"), ["--version"]), "1.0.0")
     # R-4 end to end: the real child runs in HOME with the telemetry switches set
     stub_bin(bindir, "cwdcli", 'if [ "$(pwd -P)" = "$(cd "$HOME" && pwd -P)" ] && [ "$DO_NOT_TRACK" = 1 ] '
-                               '&& [ "$CMD_LOCAL_ONLY" = 1 ]; then echo "ok 2.0.0"; else echo "bad 6.6.6"; fi')
+                               '&& [ "$CMD_LOCAL_ONLY" = 1 ] && [ "$COMMANDCODE_SKIP_UPDATES" = 1 ]; '
+                               'then echo "ok 2.0.0"; else echo "bad 6.6.6"; fi')
     home = d / "home"
     home.mkdir()
     engines.clear_cache()
     with patch.dict(os.environ, {"HOME": str(home)}):
-        check("cwd e2e: child runs in HOME with DO_NOT_TRACK/CMD_LOCAL_ONLY",
+        check("cwd e2e: child runs in HOME with DO_NOT_TRACK/CMD_LOCAL_ONLY/COMMANDCODE_SKIP_UPDATES",
               engines.run_version(str(bindir / "cwdcli"), ["--version"]), "2.0.0")
 
     # R-1 / R-2: bounded reads, no zombie, no leftover group member, no open pipe -- on every exit path

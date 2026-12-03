@@ -38,7 +38,9 @@ from pathlib import Path
 from api.sources import claude_tool, opencode, team
 
 VERSION_TTL = 600.0       # seconds a probed version (or a failed probe) is reused
-VERSION_TIMEOUT = 5.0     # seconds before the version probe's process group is killed
+# Seconds before the version probe's process group is killed. 10 s, not 5: `commandcode --version` measured
+# 6.67 s on a cold module cache under load (normally ~2 s), which showed the version as unknown.
+VERSION_TIMEOUT = 10.0
 OUTPUT_CAP = 200          # bytes of probe output that are ever read (the probe is killed after that)
 EXTRA_DIRS = ("~/.local/bin", "~/.npm-global/bin")
 RUNTIMES = {"node", "nodejs", "bun", "deno"}
@@ -59,7 +61,8 @@ PROBE_ENV_FIXED = {
     "OPENCODE_DISABLE_AUTOUPDATE": "1",                   # opencode
     "AGY_CLI_DISABLE_AUTO_UPDATE": "true",                # agy
     "CMD_LOCAL_ONLY": "1",                                # commandcode: no backend traffic at all
-}
+    "COMMANDCODE_SKIP_UPDATES": "1",                      # commandcode: skip the auto-updater
+}                                                         # (https://commandcode.ai/docs/settings)
 PROBE_ENV_KEYS = frozenset((*PROBE_ENV_PASS, "PATH", *PROBE_ENV_FIXED))
 
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
@@ -312,6 +315,9 @@ def detect(configs: list[dict], proc_root: Path = Path("/proc"), path_env: str |
     versions: dict[int, str | None] = {}
     if probe:
         # Probe versions in parallel: a cold cache costs one VERSION_TIMEOUT at most, not one per engine.
+        # Only GET /api/engines (authenticated, sync handler -> threadpool) runs this path, so on a cold or
+        # expired cache (VERSION_TTL) that one request can wait up to VERSION_TIMEOUT (+3 s join slack).
+        # Token monitor and public feed use probe=False / cached_version() and never wait for a probe.
         jobs = [threading.Thread(target=lambda i=i, p=p: versions.__setitem__(
             i, version_of(p, configs[i]["version_args"], runner=runner)), daemon=True)
             for i, p in enumerate(paths) if p is not None]
