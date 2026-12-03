@@ -22,6 +22,26 @@ body.live-body #root { height: 100%; }
 .live-page .o3d-toggle.closed { top: 64px; }
 .live-page .th-bar { transition: transform 240ms ease, opacity 240ms ease, visibility 0s linear 0s; }
 .live-page .th-bar .segmented button.icon.is-on { color: var(--accent); }
+/* The toolbar must end left of the top-right cluster (measured 154 px wide: badge + EN/ID; same in both locales),
+   with a 16 px gap: 16 px left inset + 16 px gap + 16 px right inset = 48 px. Below 600 px the mobile rules apply. */
+.live-page { --live-corner-w: 154px; }
+@media (min-width: 600px) {
+  .live-page .th-bar { max-width: calc(100% - var(--live-corner-w) - 48px); }
+}
+/* Too narrow for one row (toolbar content ~650 px en / ~712 px id, + 202 px): wrap instead of hiding the right end (orbit button)
+   behind the invisible horizontal scroll; the toast then moves to the bottom so it never covers the second row. */
+@media (min-width: 600px) and (max-width: 919px) {
+  .live-page .th-bar { flex-wrap: wrap; overflow-x: visible; }
+  .live-page .th-bar .segmented { flex-wrap: wrap; height: auto; flex: 0 1 auto; min-width: 0; }
+  .live-page .th-bar .segmented button { min-height: 32px; }
+  .live-page .th-bar .ov-sep { display: none; } /* would dangle at a row end */
+  .live-page .celebrate-toast { top: auto; bottom: 16px; max-width: calc(100% - 140px); }
+}
+/* 781-919 px: the roster is still docked top-right; move it below the wrapped toolbar (up to 3 rows in id). */
+@media (min-width: 781px) and (max-width: 919px) {
+  .live-page .o3d-roster, .live-page .o3d-toggle.closed { top: 146px; }
+  .live-page .o3d-toggle { top: 152px; }
+}
 
 /* Orbit & celebration popover (non-modal; top/left/right set inline from the trigger button). */
 .live-pop { position: fixed; z-index: 20; width: 240px; max-height: 60vh; overflow-y: auto; overscroll-behavior: contain; padding: 4px 0;
