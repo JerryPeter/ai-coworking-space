@@ -20,6 +20,8 @@ import { CLAUDE_AGENT_ID, ENGINE_PREFIX, OPENCODE_AGENT_ID, OfficeScene3D, STATU
 import { MODE_KEY, readMode, readTod, readVisual, store, TOD_KEY, VISUAL_KEY, type TimeOfDay, type VisualPrefs } from "../office/palettes";
 import { identity, rosterIndex } from "../theme/agents";
 import { t, type TKey } from "../i18n";
+import { MOTION_KEY, orbitSpeed, readMotion, writeMotion, type MotionPrefs } from "../office/motionPrefs";
+import { CelebrateFields, OrbitFields } from "../office/MotionFields";
 
 // Dictionary keys (translated at render time, never at module load).
 const FLOORS: { p: Preset; label: TKey; title: TKey }[] = [
@@ -98,11 +100,13 @@ export default function Office() {
   const [sceneError, setSceneError] = useState<string | null>(null);
   const [tod, setTod] = useState<TimeOfDay>(readTod);
   const [visual, setVisualState] = useState<VisualPrefs>(readVisual);
-  const [rotate, setRotate] = useState(false);
+  // Orbit + celebration prefs (persisted). Reduced motion with nothing saved -> orbit off (MOTION_DEFAULTS).
+  const [motion, setMotionState] = useState<MotionPrefs>(() => readMotion(MOTION_KEY));
+  const setMotion = (next: MotionPrefs) => { setMotionState(next); writeMotion(MOTION_KEY, next); };
   /** Body of the scene panel's "Options" tab; the display settings are portalled into it. */
   const [optPane, setOptPane] = useState<HTMLElement | null>(null);
-  const ui = useRef({ tod, preset, visual });
-  ui.current = { tod, preset, visual };
+  const ui = useRef({ tod, preset, visual, motion });
+  ui.current = { tod, preset, visual, motion };
   const setPreset = (p: Preset) => { setPresetState(p); store(MODE_KEY, String(p)); };
   const focusParam = params.get("focus");
   const sceneOk = gl && !sceneError;
@@ -132,6 +136,7 @@ export default function Office() {
     s.setLowWalls(v.low); s.setWoodFloor(v.wood); s.setVendors(v.vendors); s.setLabels(v.labels);
     s.setTimeOfDay(ui.current.tod, { instant: true });
     if (ui.current.preset !== "all") s.preset(ui.current.preset, { instant: true });
+    s.setOrbitSpeed(orbitSpeed(ui.current.motion)); s.setAutoRotate(ui.current.motion.orbit);
     return () => { setOptPane(null); s.dispose(); scene.current = null; setReady(false); };
   }, [sceneOk]);
 
@@ -144,6 +149,12 @@ export default function Office() {
     else if (k === "clouds") s.setClouds(next.clouds); else if (k === "trees") s.setTrees(next.trees); else if (k === "low") s.setLowWalls(next.low); else if (k === "wood") s.setWoodFloor(next.wood);
     else if (k === "vendors") s.setVendors(next.vendors); else if (k === "labels") s.setLabels(next.labels);
   };
+
+  // Toolbar button and Options tab share `motion`; push every change into the live scene.
+  useEffect(() => {
+    const s = scene.current; if (!s) return;
+    s.setOrbitSpeed(orbitSpeed(motion)); s.setAutoRotate(motion.orbit);
+  }, [motion, ready]);
 
   const chooseTod = (next: TimeOfDay) => {
     if (next === tod) return;
@@ -274,8 +285,8 @@ export default function Office() {
           <div className="segmented">
             <button className="icon" aria-pressed={visual.labels} aria-label={t("office.tb.labels")} title={t("office.tb.labelsTitle")}
               onClick={() => setVisual("labels", !visual.labels)}><Tag size={16} /></button>
-            <button className="icon" aria-pressed={rotate} aria-label={t("office.tb.rotate")} title={t("office.tb.rotate")}
-              onClick={() => { setRotate(!rotate); scene.current?.setAutoRotate(!rotate); }}><RotateCw size={16} /></button>
+            <button className="icon" aria-pressed={motion.orbit} aria-label={t("office.tb.rotate")} title={t("office.tb.rotate")}
+              onClick={() => setMotion({ ...motion, orbit: !motion.orbit })}><RotateCw size={16} /></button>
             <button className="icon" aria-label={t("office.tb.reset")} title={t("office.tb.resetTitle")}
               onClick={() => scene.current?.resetCamera()}><House size={16} /></button>
           </div>
@@ -303,6 +314,14 @@ export default function Office() {
               <legend className="opt-title">{t("office.opt.building")}</legend>
               <label className="opt-chk"><input type="checkbox" checked={visual.low} onChange={(e) => setVisual("low", e.target.checked)} /> {t("office.opt.lowWalls")}</label>
               <label className="opt-chk"><input type="checkbox" checked={visual.wood} onChange={(e) => setVisual("wood", e.target.checked)} /> {t("office.opt.wood")}</label>
+            </fieldset>
+            <fieldset className="opt-group">
+              <legend className="opt-title">{t("office.opt.orbit")}</legend>
+              <OrbitFields prefs={motion} onChange={setMotion} name="o3d-orbit" />
+            </fieldset>
+            <fieldset className="opt-group">
+              <legend className="opt-title">{t("office.opt.celebrateTitle")}</legend>
+              <CelebrateFields prefs={motion} onChange={setMotion} labels={{ celebrate: "office.opt.celebrate", sound: "office.opt.celebrateSound" }} />
             </fieldset>
           </div>,
           optPane,
