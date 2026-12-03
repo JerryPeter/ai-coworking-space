@@ -16,6 +16,7 @@ function initialTheme(): Theme {
 interface ThemeCtx { theme: Theme; toggle: () => void; setTheme: (t: Theme) => void }
 const Ctx = createContext<ThemeCtx>({ theme: "dark", toggle: () => {}, setTheme: () => {} });
 
+// Tambahan function ThemeProvider buat ganti2 style
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const [theme, setThemeState] = useState<Theme>(initialTheme);
 
