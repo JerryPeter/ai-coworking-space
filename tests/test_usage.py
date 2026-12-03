@@ -53,8 +53,15 @@ def main() -> int:
     al.clear_cache()
     with patch.object(al, "_runner", lambda args, timeout=None: ("ok", 0, json.dumps({"provider": "anthropic", "unavailable_reason": "no oauth"}))):
         lim = get_limits()
-    assert lim["claude"]["unavailable_reason"] == "no oauth", lim
-    assert lim["claude"]["unavailable_code"] is None, lim
+    # rev3 N5: hermes' free text is mapped to a fixed code + fixed English text, never forwarded
+    assert lim["claude"]["unavailable_reason"] == "Not logged in to this provider", lim
+    assert lim["claude"]["unavailable_code"] == "provider_not_authenticated", lim
+    al.clear_cache()
+    with patch.object(al, "_runner", lambda args, timeout=None: (
+            "ok", 0, json.dumps({"provider": "anthropic", "unavailable_reason": "see /home/x/.cfg http://evil"}))):
+        lim = get_limits()
+    assert lim["claude"]["unavailable_reason"] == "The provider reported no usage data", lim
+    assert lim["claude"]["unavailable_code"] == "provider_unavailable", lim
     al.clear_cache()
 
     print(json.dumps({"totals": t, "by_model": d["by_model"], "by_profile": d["by_profile"],

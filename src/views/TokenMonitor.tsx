@@ -4,9 +4,11 @@
 // total tokens = input + output; cache read/write tokens are shown as context, never added in.
 // Account limits (rev1 t_8e7d1ef2): GET /api/usage/accounts — every provider account's limit windows, account name
 // and which engines/agents use it (replaces the old single-Claude panel fed by /api/usage/limits).
-import { Clock, Coins, MessageSquare, Zap } from "lucide-react";
+// rev3: per-card "updated X min ago" + manual Refresh button (POST /api/usage/accounts/refresh, backend rate limit
+// 1x / 5 min per provider); Antigravity is cached 30 min server-side because each fetch runs `agy -p /usage`.
+import { Clock, Coins, MessageSquare, RefreshCw, Zap } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
-import { endpoints, refetch, useApi, type ApiState } from "../api/client";
+import { ApiError, apiPost, endpoints, refetch, setData, useApi, type ApiState } from "../api/client";
 import type {
   AccountLimits, AccountLimitWindow, AccountStatus, AccountUser, CliUsage, CliUsageEngine, EngineStatus, UsageAccounts,
   UsageBucket,
@@ -237,7 +239,48 @@ function AccountName({ a }: { a: AccountLimits }) {
   );
 }
 
-function AccountCard({ a, nowMs }: { a: AccountLimits; nowMs: number }) {
+/** "updated X min ago" + manual Refresh of one account card. The button is disabled while the backend would answer
+ *  429 (refresh_after_s as of generated_at, or Retry-After of a rejected click); a page reload never refetches. */
+function AccountFreshness({ a, generatedAt, nowMs }: { a: AccountLimits; generatedAt: string; nowMs: number }) {
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [blockedUntil, setBlockedUntil] = useState(0);
+  const gen = new Date(generatedAt).getTime();
+  const serverUntil = a.refresh_after_s != null && Number.isFinite(gen) ? gen + a.refresh_after_s * 1000 : 0;
+  const waitS = Math.max(0, (Math.max(serverUntil, blockedUntil) - nowMs) / 1000);
+  const ttlMin = Math.round(a.cache_ttl_s / 60);
+  const onClick = async () => {
+    setBusy(true);
+    setFailed(false);
+    try {
+      setData(endpoints.usageAccounts, await apiPost<UsageAccounts>(endpoints.usageAccountRefresh(a.provider)));
+    } catch (e) {
+      const ra = e instanceof ApiError ? (e.body as { retry_after_s?: unknown } | undefined)?.retry_after_s : undefined;
+      if (typeof ra === "number" && ra > 0) setBlockedUntil(Date.now() + ra * 1000);
+      else setFailed(true);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="row" style={{ justifyContent: "space-between", gap: 8, flexWrap: "wrap", borderTop: "1px solid var(--border-subtle)", paddingTop: 8 }}>
+      <span className="xs muted" title={a.checked_at ? t("insights.accounts.checkedTitle", { at: absolute(a.checked_at), mins: ttlMin }) : undefined}>
+        {a.checked_at ? t("insights.accounts.checked", { ago: agoText(a.checked_at, nowMs) }) : t("insights.accounts.checkedNever")}
+        {failed && <> · <span style={{ color: "var(--outcome-failed)" }}>{t("insights.accounts.refreshFailed")}</span></>}
+      </span>
+      {a.refresh_after_s != null && (
+        <button type="button" className="btn btn-text" style={{ padding: "2px 6px", fontSize: 12, gap: 4 }}
+          disabled={busy || waitS > 0} onClick={() => void onClick()}
+          aria-label={t("insights.accounts.refreshAria", { label: a.label })}
+          title={waitS > 0 ? t("insights.accounts.refreshWait", { mins: Math.max(1, Math.ceil(waitS / 60)) }) : undefined}>
+          <RefreshCw size={12} aria-hidden="true" />{busy ? t("insights.accounts.refreshing") : t("insights.accounts.refresh")}
+        </button>
+      )}
+    </div>
+  );
+}
+
+function AccountCard({ a, nowMs, generatedAt }: { a: AccountLimits; nowMs: number; generatedAt: string }) {
   const cr = a.credits;
   return (
     <div className="card acct-card" id={`account-${a.provider}`} aria-label={a.label} style={{ minWidth: 0 }}>
@@ -264,6 +307,7 @@ function AccountCard({ a, nowMs }: { a: AccountLimits; nowMs: number }) {
             )}
           </>
         )}
+        <AccountFreshness a={a} generatedAt={generatedAt} nowMs={nowMs} />
       </div>
     </div>
   );
@@ -278,16 +322,25 @@ function AccountLimitsSection({ acc }: { acc: AccountsState }) {
     return () => window.clearInterval(id);
   }, []);
   const d = acc.data;
+  // Stale-while-revalidate: the server answered with an old (or, on its very first build, empty) snapshot while it
+  // rebuilds in the background -> look again shortly. Served from the server cache, never forces a provider fetch.
+  const refreshing = !!d?.refreshing;
+  useEffect(() => {
+    if (!refreshing) return;
+    const id = window.setTimeout(() => void refetch(endpoints.usageAccounts), 15_000);
+    return () => window.clearTimeout(id);
+  }, [refreshing, d?.generated_at]);
   const body = (() => {
     if (acc.error && !d) return <ErrorPanel what={t("insights.accounts.errorWhat")} error={acc.error} onRetry={() => refetch(endpoints.usageAccounts)} />;
-    if (!d) return <div className="agent-grid" style={ACCT_GRID}>{[0, 1, 2].map((i) => <Skeleton key={i} h={220} />)}</div>;
+    if (!d || (d.refreshing && !d.accounts.length)) return <div className="agent-grid" style={ACCT_GRID}>{[0, 1, 2].map((i) => <Skeleton key={i} h={220} />)}</div>;
     if (!d.accounts.length) return <EmptyState title={t("insights.accounts.none")} />;
-    return <div className="agent-grid acct-grid" style={ACCT_GRID}>{d.accounts.map((a) => <AccountCard key={a.provider} a={a} nowMs={nowMs} />)}</div>;
+    return <div className="agent-grid acct-grid" style={ACCT_GRID}>{d.accounts.map((a) => <AccountCard key={a.provider} a={a} nowMs={nowMs} generatedAt={d.generated_at} />)}</div>;
   })();
   return (
     <section className="section" aria-label={t("insights.accounts.title")} id="account-limits">
       <div className="eyebrow">{t("insights.accounts.title")}</div>
       {body}
+      {d?.refreshing && <div className="xs muted" role="status">{t("insights.accounts.updating")}</div>}
       {d && <div className="xs muted">{t("insights.accounts.footnote", { s: d.cache_ttl_s })}</div>}
     </section>
   );

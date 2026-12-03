@@ -20,7 +20,6 @@ import datetime as dt
 import json
 import os
 import re
-import signal
 import subprocess
 import threading
 import time
@@ -31,7 +30,14 @@ from api import config
 from api.sources import sanitize
 from api.sources.common import list_profiles, resolve_profile_home
 
-CACHE_TTL_S = 120.0        # per-provider usage snapshot + auth list + discovery
+CACHE_TTL_S = 120.0        # default per-provider usage snapshot TTL + auth list + discovery (response)
+# Per-provider TTL overrides (rev3 N1). `hermes usage --provider antigravity-oauth` runs `agy -p /usage` headless:
+# every run writes a new log + implicit/*.pb under ~/.gemini/antigravity-cli and touches cli.log,
+# onboarding.json and conversation_summaries.db, so it is polled at most every 30 minutes. A page reload or
+# the 120 s UI poll never shortens this; only POST /api/usage/accounts/refresh forces a fetch.
+PROVIDER_TTL_S = {"antigravity-oauth": 1800.0}
+REFRESH_MIN_S = 300.0      # manual refresh: at most once per 5 minutes per provider (backend-enforced)
+COLD_WAIT_S = 25.0         # first-ever build: how long a request waits before answering "refreshing"
 CALL_TIMEOUT_S = 20.0      # per `hermes` call; the process group is killed after this
 MAX_PARALLEL = 3           # concurrent `hermes usage` calls
 OUTPUT_CAP = 256 * 1024    # bytes of a `hermes` call's stdout that are parsed
@@ -52,7 +58,8 @@ PROVIDER_LABELS = {
 }
 
 _PROVIDER = re.compile(r"^[a-z0-9][a-z0-9._-]{0,47}$")
-_ENV_NAME = re.compile(r"^[A-Z][A-Z0-9_]{2,63}$")
+_ENV_NAME = re.compile(r"^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+$")   # must contain "_" (N4); length checked separately
+ENV_NAME_MAX = 40
 _PLAIN_LABEL = re.compile(r"^[a-z][a-z0-9_-]{1,31}$")
 _SECRETISH = re.compile(r"^(sk|pk|rk|key|tok|ghp|gho|xox[a-z]?)[-_]|[0-9a-f]{16,}|[A-Za-z0-9]{24,}", re.I)
 _AUTH_HEAD = re.compile(r"^([a-z0-9][a-z0-9._-]{0,47}) \(\d+ credentials?\):\s*$")
@@ -60,12 +67,19 @@ _AUTH_ROW = re.compile(r"^\s+#\d+\s+(.+?)\s+([a-z_]{2,20})\s+id=\S+")
 _USD = re.compile(r"\$\s?([0-9][0-9,]*(?:\.[0-9]+)?)")
 
 _lock = threading.Lock()              # guards the dicts below
-_snap: dict = {}                      # provider -> (monotonic, snapshot)
+_snap: dict = {}                      # provider -> (monotonic, snapshot, wall-clock epoch of the fetch)
 _plocks: dict = {}                    # provider -> lock held while that provider is fetched
+_manual: dict = {}                    # provider -> monotonic time of the last accepted manual refresh
 _auth: tuple | None = None            # (monotonic, parsed auth list)
 _auth_lock = threading.Lock()
 _resp: tuple | None = None            # (monotonic, response) of get_accounts()
-_resp_lock = threading.Lock()
+_resp_cv = threading.Condition()      # guards _resp/_building; notified when a build finishes
+_building = False                     # a background (re)build of the response is running
+_gen = 0                              # bumped by clear_cache(); a build of an older generation is discarded
+
+
+def ttl_of(provider: str) -> float:
+    return PROVIDER_TTL_S.get(provider, CACHE_TTL_S)
 
 
 # ------------------------------------------------------------------ running hermes
@@ -82,13 +96,16 @@ def hermes_env(source=None) -> dict:
 
 
 def run_hermes(args: list, timeout: float = CALL_TIMEOUT_S) -> tuple:
-    """Run `hermes <args>` -> (status, returncode, stdout). status: ok | timeout | missing | error."""
-    from api.sources.engines import resolve_bin
+    """Run `hermes <args>` -> (status, returncode, stdout). status: ok | timeout | overflow | missing | error.
+    stdout is read while the process runs and never buffered beyond OUTPUT_CAP (N2, engines._read_capped);
+    more output than that -> "overflow" (the process group is killed, nothing is parsed)."""
+    from api.sources.engines import _read_capped, _reap, resolve_bin
     env = hermes_env()
     binp = resolve_bin("hermes", env["PATH"])
     if not binp:
         return "missing", None, ""
     home = env.get("HOME", "")
+    deadline = time.monotonic() + timeout
     try:
         proc = subprocess.Popen([binp, *args], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=subprocess.DEVNULL, env=env, start_new_session=True,
@@ -96,25 +113,21 @@ def run_hermes(args: list, timeout: float = CALL_TIMEOUT_S) -> tuple:
     except OSError:
         return "error", None, ""
     try:
-        out, _ = proc.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        try:
-            os.killpg(proc.pid, signal.SIGKILL)
-        except OSError:
-            pass
-        try:
-            proc.communicate(timeout=5)
-        except (subprocess.TimeoutExpired, OSError):
-            pass
-        return "timeout", None, ""
+        out, timed_out = _read_capped(proc.stdout.fileno(), OUTPUT_CAP + 1, deadline)  # type: ignore[union-attr]
+        if timed_out:
+            return "timeout", None, ""
+        if len(out) > OUTPUT_CAP:
+            return "overflow", None, ""
+        # EOF: wait for the leader to exit WITHOUT reaping it (WNOWAIT), so _reap's killpg still targets our group.
+        while os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOWAIT | os.WNOHANG) is None:
+            if time.monotonic() >= deadline:
+                return "timeout", None, ""
+            time.sleep(0.02)
+    except OSError:
+        return "error", None, ""
     finally:
-        if proc.poll() is None:
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except OSError:
-                pass
-            proc.wait()
-    return "ok", proc.returncode, out[:OUTPUT_CAP].decode("utf-8", "replace")
+        _reap(proc)   # killpg (also stray grandchildren) + close the pipe + reap
+    return "ok", proc.returncode, out.decode("utf-8", "replace")
 
 
 _runner = run_hermes   # tests swap this for a fake
@@ -129,7 +142,7 @@ def safe_label(label) -> tuple:
     s = label.strip()
     if sanitize.email(s):
         return "email", s
-    if _ENV_NAME.match(s):
+    if _ENV_NAME.match(s) and len(s) <= ENV_NAME_MAX and not _SECRETISH.search(s):
         return "api_key_env", s
     if _PLAIN_LABEL.match(s) and not _SECRETISH.search(s):
         return "credential_label", s
@@ -209,27 +222,61 @@ def _text(v, n: int) -> str | None:
     return sanitize.text(v, n)
 
 
-def _unavailable(code: str, reason: str | None = None) -> dict:
+def _unavailable(code: str) -> dict:
+    """Snapshot of an account without limits. unavailable_reason = fixed English text of the code (never text
+    taken from hermes or the provider, N5); the UI translates the code (insights.code.<code>)."""
     return {"available": False, "windows": [], "details": [], "credits": None, "plan": None,
-            "fetched_at": None, "source": None, "unavailable_code": code, "unavailable_reason": reason}
+            "fetched_at": None, "source": None, "unavailable_code": code,
+            "unavailable_reason": UNAVAILABLE_TEXT.get(code, UNAVAILABLE_TEXT["provider_unavailable"])}
+
+
+UNAVAILABLE_TEXT = {
+    "timeout": "hermes usage timed out", "hermes_missing": "hermes CLI not runnable",
+    "fetch_failed": "hermes usage failed", "no_limit_endpoint": "No account usage available for this provider",
+    "bad_output": "Unreadable hermes usage output", "no_windows": "Provider reported no limit windows",
+    "no_limit_source": "No limit source for this account", "bad_provider": "Invalid provider id",
+    "provider_unavailable": "The provider reported no usage data",
+    "provider_not_authenticated": "Not logged in to this provider",
+    "provider_rate_limited": "The provider rate-limited the usage request",
+    "provider_unsupported": "The provider does not report account usage",
+    "provider_error": "The provider's usage endpoint returned an error",
+}
+# hermes' free-text `unavailable_reason` -> fixed code (first match wins); the text itself is never forwarded.
+_REASON_CODES = (
+    (re.compile(r"not (logged|signed) in|log ?in|sign ?in|unauthori[sz]ed|unauthenticated|\b401\b|\b403\b|"
+                r"credential|oauth|token (expired|invalid)|no (api )?key", re.I), "provider_not_authenticated"),
+    (re.compile(r"rate[- ]?limit|too many requests|\b429\b|quota exceeded", re.I), "provider_rate_limited"),
+    (re.compile(r"not supported|unsupported|no usage (api|endpoint)|not available for", re.I), "provider_unsupported"),
+    (re.compile(r"error|failed|failure|timed? ?out|timeout|\b5\d\d\b|unreachable|connection", re.I), "provider_error"),
+)
+
+
+def reason_code(reason) -> str:
+    text = reason if isinstance(reason, str) else ""
+    for rx, code in _REASON_CODES:
+        if rx.search(text[:2000]):
+            return code
+    return "provider_unavailable"
 
 
 def parse_usage(status: str, rc, text: str) -> dict:
     """One `hermes usage --provider X --json` run -> normalized snapshot (never raises)."""
     if status == "timeout":
-        return _unavailable("timeout", "hermes usage timed out")
+        return _unavailable("timeout")
+    if status == "overflow":
+        return _unavailable("bad_output")
     if status != "ok":
-        return _unavailable("hermes_missing" if status == "missing" else "fetch_failed", "hermes CLI not runnable")
+        return _unavailable("hermes_missing" if status == "missing" else "fetch_failed")
     if rc != 0:
-        return _unavailable("no_limit_endpoint", "No account usage available for this provider")
+        return _unavailable("no_limit_endpoint")
     try:
         data = json.loads(text)
     except ValueError:
-        return _unavailable("bad_output", "Unreadable hermes usage output")
+        return _unavailable("bad_output")
     if not isinstance(data, dict):
-        return _unavailable("bad_output", "Unreadable hermes usage output")
+        return _unavailable("bad_output")
     if data.get("unavailable_reason"):
-        return _unavailable("provider_unavailable", _text(data.get("unavailable_reason"), 200))
+        return _unavailable(reason_code(data.get("unavailable_reason")))
     now = dt.datetime.now(dt.timezone.utc)
     windows = []
     raw_windows = data.get("windows")
@@ -263,34 +310,54 @@ def parse_usage(status: str, rc, text: str) -> dict:
         elif re.search(r"usage|used|spent", d, re.I):
             credits = {**(credits or {}), "usage_usd": val}
     if not windows and not details:
-        return _unavailable("no_windows", "Provider reported no limit windows")
+        return _unavailable("no_windows")
     return {"available": True, "windows": windows, "details": details, "credits": credits,
             "plan": sanitize.name(data.get("plan"), 60), "fetched_at": _iso(data.get("fetched_at")),
             "source": sanitize.ident(data.get("source"), 40), "unavailable_code": None, "unavailable_reason": None}
 
 
 # ------------------------------------------------------------------ cached fetches
-def provider_usage(provider: str) -> dict:
-    """Cached (CACHE_TTL_S) normalized usage of one provider; per-provider lock = one call at a time."""
+def _fresh(provider: str, hit) -> bool:
+    return bool(hit) and time.monotonic() - hit[0] < ttl_of(provider)
+
+
+def provider_usage(provider: str, force: bool = False) -> dict:
+    """Cached (ttl_of(provider)) normalized usage of one provider; per-provider lock = one call at a time.
+    force=True (manual refresh only) ignores the TTL, unless another fetch finished while we waited."""
     if not _PROVIDER.match(provider or ""):
         return _unavailable("bad_provider")
+    asked = time.monotonic()
     with _lock:
         hit = _snap.get(provider)
-        if hit and time.monotonic() - hit[0] < CACHE_TTL_S:
+        if not force and hit and _fresh(provider, hit):
             return hit[1]
         plock = _plocks.setdefault(provider, threading.Lock())
     with plock:
         with _lock:   # another request may have filled it while we waited
             hit = _snap.get(provider)
-            if hit and time.monotonic() - hit[0] < CACHE_TTL_S:
+            if hit and (hit[0] >= asked if force else _fresh(provider, hit)):
                 return hit[1]
         try:
             snap = parse_usage(*_runner(["usage", "--provider", provider, "--json"]))
         except Exception:   # noqa: BLE001 - a broken provider must never break the endpoint
-            snap = _unavailable("fetch_failed", "hermes usage failed")
+            snap = _unavailable("fetch_failed")
         with _lock:
-            _snap[provider] = (time.monotonic(), snap)
+            _snap[provider] = (time.monotonic(), snap, time.time())
         return snap
+
+
+def snapshot_meta(provider: str, queryable: bool) -> dict:
+    """Freshness fields of one account card: when hermes was last asked (checked_at), the provider's TTL and
+    how long until a manual refresh is accepted (0 = now; null = not refreshable)."""
+    now = time.monotonic()
+    with _lock:
+        hit = _snap.get(provider)
+        last = _manual.get(provider)
+    checked = (dt.datetime.fromtimestamp(hit[2], dt.timezone.utc).astimezone().isoformat()
+               if hit and len(hit) > 2 else None)
+    wait = max(0, int(REFRESH_MIN_S - (now - last) + 0.999)) if last is not None else 0
+    return {"checked_at": checked, "cache_ttl_s": int(ttl_of(provider)),
+            "refresh_after_s": wait if queryable else None}
 
 
 def auth_accounts() -> dict:
@@ -308,11 +375,15 @@ def auth_accounts() -> dict:
 
 
 def clear_cache() -> None:
-    global _auth, _resp
+    global _auth, _resp, _building, _gen
     with _lock:
         _snap.clear()
+        _manual.clear()
     _auth = None
-    _resp = None
+    with _resp_cv:
+        _resp = None
+        _building = False
+        _gen += 1
 
 
 # ------------------------------------------------------------------ discovery (who uses which account)
@@ -452,7 +523,7 @@ def build_accounts(*, home: Path | None = None, engines_cfg: list | None = None,
         snaps = dict(zip(callable_, ex.map(provider_usage, callable_)))
     accounts = []
     for prov, rec in found.items():
-        snap = snaps.get(prov) or _unavailable("no_limit_source", "No limit source for this account")
+        snap = snaps.get(prov) or _unavailable("no_limit_source")
         accounts.append({
             "provider": prov, "label": PROVIDER_LABELS.get(prov, prov),
             "has_credential": prov in auth,
@@ -461,6 +532,7 @@ def build_accounts(*, home: Path | None = None, engines_cfg: list | None = None,
             "status": _account_status(snap),
             "has_daily": any(w["category"] == "daily" for w in snap["windows"]),
             **snap,
+            **snapshot_meta(prov, prov in snaps),
         })
     # Display order: accounts with limits before "limit not available"; used by an engine/agent as primary,
     # then fallback-only, then unused; more users first; worst status first on ties.
@@ -469,16 +541,75 @@ def build_accounts(*, home: Path | None = None, engines_cfg: list | None = None,
                                  not any(u["role"] == "primary" for u in a["used_by"]),
                                  -len(a["used_by"]), rank.get(a["status"], 3), a["provider"]))
     return {"generated_at": dt.datetime.now().astimezone().isoformat(), "cache_ttl_s": int(CACHE_TTL_S),
+            "refresh_min_s": int(REFRESH_MIN_S), "refreshing": False,
             "mask_email": bool(mask), "thresholds": {"warning": WARN_PCT, "exhausted": FULL_PCT},
             "accounts": accounts}
 
 
+def _rebuild(gen: int) -> None:
+    """Background (re)build of the response (stale-while-revalidate, N3)."""
+    global _resp, _building
+    try:
+        res = build_accounts()
+    except Exception:   # noqa: BLE001 - keep serving the previous snapshot
+        res = None
+    with _resp_cv:
+        if gen != _gen:   # clear_cache() ran meanwhile: this result and flag belong to the old generation
+            return
+        if res is not None:
+            _resp = (time.monotonic(), res)
+        _building = False
+        _resp_cv.notify_all()
+
+
+def _start_rebuild() -> None:
+    """Caller holds _resp_cv."""
+    global _building
+    if not _building:
+        _building = True
+        threading.Thread(target=_rebuild, args=(_gen,), name="account-limits-build", daemon=True).start()
+
+
 def get_accounts() -> dict:
-    """Cached CACHE_TTL_S; the lock keeps concurrent polls from rebuilding at the same time."""
-    global _resp
-    with _resp_lock:
+    """Response cached CACHE_TTL_S (each provider keeps its own TTL underneath). Stale-while-revalidate (N3):
+    a stale response is returned at once with refreshing=true while ONE background thread rebuilds it; no
+    request ever waits on a running build except the very first one (at most COLD_WAIT_S, then an empty
+    refreshing=true answer that the UI re-polls)."""
+    with _resp_cv:
         if _resp and time.monotonic() - _resp[0] < CACHE_TTL_S:
             return _resp[1]
-        res = build_accounts()
+        _start_rebuild()
+        if _resp:
+            return {**_resp[1], "refreshing": True}
+        _resp_cv.wait_for(lambda: _resp is not None or not _building, timeout=COLD_WAIT_S)
+        if _resp:
+            return _resp[1]
+    return {"generated_at": dt.datetime.now().astimezone().isoformat(), "cache_ttl_s": int(CACHE_TTL_S),
+            "refresh_min_s": int(REFRESH_MIN_S), "refreshing": True, "mask_email": False,
+            "thresholds": {"warning": WARN_PCT, "exhausted": FULL_PCT}, "accounts": []}
+
+
+def refresh_account(provider) -> tuple:
+    """Manual "Refresh" of one account card -> (http_status, body). Only providers listed in the current response
+    with a usage source are accepted; at most once per REFRESH_MIN_S per provider (the slot is taken before the
+    call, so parallel clicks cannot double-call). 200 body = the rebuilt full response."""
+    global _resp
+    if not isinstance(provider, str) or not _PROVIDER.match(provider):
+        return 400, {"detail": "bad_provider"}
+    cur = get_accounts()
+    acct = next((a for a in cur.get("accounts", []) if a.get("provider") == provider), None)
+    if acct is None:
+        return 404, {"detail": "unknown_provider"}
+    if acct.get("refresh_after_s") is None:
+        return 409, {"detail": "not_refreshable"}
+    now = time.monotonic()
+    with _lock:
+        last = _manual.get(provider)
+        if last is not None and now - last < REFRESH_MIN_S:
+            return 429, {"detail": "rate_limited", "retry_after_s": int(REFRESH_MIN_S - (now - last) + 0.999)}
+        _manual[provider] = now
+    provider_usage(provider, force=True)
+    res = build_accounts()
+    with _resp_cv:
         _resp = (time.monotonic(), res)
-        return res
+    return 200, res

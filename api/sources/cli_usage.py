@@ -13,6 +13,7 @@ timestamps 2000..now+1 day) and model/provider/account strings through its valid
 (including OverflowError) yields a read_error card instead of failing the endpoint.
 """
 import datetime as dt
+import bisect
 import json
 import os
 import re
@@ -32,8 +33,12 @@ TIME_BUDGET_S = 10.0                 # total parse budget per call (truncated=tr
 OPENCODE_ROW_LIMIT = 50000
 AGY_LOG_BYTES = 2 * 1024 * 1024      # tail of each Antigravity log read for the model id
 AGY_LOG_FILES = 20                   # stop after this many logs that mention a model
-AGY_LOG_SCAN_MAX = 200               # newest logs looked at (recent logs often carry no model line)
+AGY_LOG_SCAN_MAX = 200               # newest NON-/usage logs looked at (recent logs often carry no model line)
 AGY_LOG_TOTAL_BYTES = 16 * 1024 * 1024
+AGY_LOG_CONSIDER_MAX = 2000          # newest *.log entries classified at all (bounds the /usage-log filter)
+AGY_USAGE_LOG_MAX = 128 * 1024       # only logs up to this size can be a headless /usage run (they are ~10-40 KB)
+AGY_CLASSIFY_BYTES = 32 * 1024 * 1024  # read budget of the /usage-log filter per scan (cached results are free)
+AGY_COMPANION_S = 10                 # `agy --version` log written <= this many seconds before a /usage log
 JSON_FILE_MAX = 32 * 1024 * 1024     # ~/.claude.json, settings, openclaw.json
 
 DEFAULT_PATHS = {
@@ -59,6 +64,10 @@ OPENCLAW = {"id": "openclaw", "name": "OpenClaw", "color": {"dark": "#EF4444", "
             "glyph": "OC", "shape": "box"}
 _AGY_MODEL = re.compile(r"\bmodel[\"'=: ]{1,4}([a-z][a-z0-9.\-]{3,60})")
 _AGY_MODEL_SKIP = {"override", "resolved"}
+# Headless print-mode run of the /usage slash command (written by `hermes usage --provider antigravity-oauth`).
+_AGY_USAGE_MARK = re.compile(rb"Print mode: running slash command /usage\b")
+_AGY_LOG_NAME = re.compile(r"^cli-(\d{8}_\d{6})\.log$")
+_agy_usage_cache: dict = {}          # (path, size, mtime_ns) -> is a /usage log
 COUNTERS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
 
 _lock = threading.Lock()
@@ -331,18 +340,73 @@ def _parse_agy_db(path: Path) -> dict:
     return {"convs": [(_ts(lm), _int(steps)) for _cid, steps, lm in rows]}
 
 
+def _agy_log_ts(name: str) -> float | None:
+    """cli-YYYYMMDD_HHMMSS.log -> epoch seconds (local time), else None."""
+    m = _AGY_LOG_NAME.match(name)
+    if not m:
+        return None
+    try:
+        return time.mktime(time.strptime(m.group(1), "%Y%m%d_%H%M%S"))
+    except (ValueError, OverflowError):
+        return None
+
+
+def _agy_is_usage_log(path: Path, size: int, mtime_ns: int) -> bool:
+    """True when the log was written by a headless `agy -p /usage` run (the Token Monitor's own account-limit
+    fetch through `hermes usage --provider antigravity-oauth`). Such a log never carries the model in use, so it is
+    skipped and does not count towards AGY_LOG_SCAN_MAX (rev3 N1). Only small logs are classified (a /usage
+    run is ~10-40 KB); the answer is cached per (path, size, mtime)."""
+    if size > AGY_USAGE_LOG_MAX:
+        return False
+    key = (str(path), size, mtime_ns)
+    hit = _agy_usage_cache.get(key)
+    if hit is not None:
+        return hit
+    try:
+        with path.open("rb") as f:
+            is_usage = _AGY_USAGE_MARK.search(f.read(AGY_USAGE_LOG_MAX)) is not None
+    except OSError:
+        return False
+    if len(_agy_usage_cache) > 4096:
+        _agy_usage_cache.clear()
+    _agy_usage_cache[key] = is_usage
+    return is_usage
+
+
 def _agy_models(logdir: Path) -> tuple[str | None, list[str]]:
     """Model ids from the newest Antigravity logs (regex tokens only, tail of each file). Symlinked log
-    dirs/files are skipped (R4)."""
+    dirs/files are skipped (R4). Logs of headless `/usage` runs, and the `agy --version` log hermes writes
+    seconds before each of them, are ignored so dashboard polling never hides the real model (rev3 N1)."""
     if logdir.is_symlink() or not logdir.is_dir():
         return None, []
     try:
         with os.scandir(logdir) as it:
-            ents = [(e.stat(follow_symlinks=False).st_mtime, Path(e.path)) for e in it
-                    if e.name.endswith(".log") and not e.is_symlink() and e.is_file(follow_symlinks=False)]
-        files = [p for _, p in sorted(ents, key=lambda x: x[0], reverse=True)[:AGY_LOG_SCAN_MAX]]
+            ents = []
+            for e in it:
+                if e.name.endswith(".log") and not e.is_symlink() and e.is_file(follow_symlinks=False):
+                    st = e.stat(follow_symlinks=False)
+                    ents.append((st.st_mtime, st.st_size, st.st_mtime_ns, e.name, Path(e.path)))
+        ents.sort(key=lambda x: x[0], reverse=True)
+        ents = ents[:AGY_LOG_CONSIDER_MAX]
     except OSError:
         return None, []
+    usage_ts, files, budget = [], [], AGY_CLASSIFY_BYTES
+    for mtime, size, mtime_ns, name, p in ents:
+        is_usage = budget > 0 and _agy_is_usage_log(p, size, mtime_ns)
+        budget -= min(size, AGY_USAGE_LOG_MAX)
+        if is_usage:
+            usage_ts.append(_agy_log_ts(name) or mtime)
+            continue
+        files.append((name, mtime, size, p))
+    usage_ts.sort()
+
+    def companion(name: str, mtime: float, size: int) -> bool:
+        """Small log started <= AGY_COMPANION_S before a /usage log = that call's `agy --version` pre-step."""
+        t = _agy_log_ts(name) or mtime
+        i = bisect.bisect_left(usage_ts, t)
+        return size <= AGY_USAGE_LOG_MAX and i < len(usage_ts) and usage_ts[i] - t <= AGY_COMPANION_S
+
+    files = [p for name, mtime, size, p in files if not companion(name, mtime, size)][:AGY_LOG_SCAN_MAX]
     counts: dict = {}
     active, hits, budget = None, 0, AGY_LOG_TOTAL_BYTES
     for p in files:

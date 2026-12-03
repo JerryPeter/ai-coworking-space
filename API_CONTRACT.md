@@ -535,8 +535,8 @@ interface UsageLimits {
   claude: { provider: string; windows: { label: string; used_percent: number | null; remaining_percent: number;
                                          resets_at: string | null }[];
             available: boolean;
-            unavailable_reason: string | null;   // "Failed to fetch", or the reason reported by `hermes usage --json`
-            unavailable_code: string | null };   // "claude_fetch_failed" | code from hermes if it sends one | null
+            unavailable_reason: string | null;   // "Failed to fetch", or the fixed text of a provider_* code
+            unavailable_code: string | null };   // "claude_fetch_failed" | provider_* code (see 12b-2) | null
   opencode: { available: false;
               unavailable_reason: string;        // "OpenCode keeps no readable limit data"
               unavailable_code: "opencode_no_limits" };
@@ -544,12 +544,20 @@ interface UsageLimits {
 ```
 
 `/api/usage/limits` is kept for old clients; it now reads the shared, cached Anthropic fetch of
-`/api/usage/accounts` (below). The Token Monitor UI uses `/api/usage/accounts` only.
+`/api/usage/accounts` (below). The Token Monitor UI uses `/api/usage/accounts` only. A provider-side reason is
+reported as the fixed text of its `provider_*` code (same codes as below), never as hermes' own text.
 
 ## 12b-2. `GET /api/usage/accounts`
 
 Auth: yes (never under `/api/public/*`, never in `/live`). Limits of every provider account
-(`api/sources/account_limits.py`), cached 120 s per provider behind a per-provider lock.
+(`api/sources/account_limits.py`). Each provider's snapshot is cached behind a per-provider lock for its own
+TTL: 120 s by default, **1800 s (30 min) for `antigravity-oauth`** (see "Side effects" below). The whole response is
+cached 120 s on top; rebuilding it re-uses every provider snapshot that is still within its TTL, so neither a page
+reload nor the UI's 120 s poll ever shortens a provider TTL. Only `POST /api/usage/accounts/refresh` (below) does.
+
+Stale-while-revalidate: when the 120 s response cache has expired, the previous response is returned at once with
+`refreshing: true` while ONE background thread rebuilds it; no request waits on a running build, except the very
+first build of a server run (at most 25 s, then an empty `refreshing: true` answer the UI polls again after 15 s).
 
 Accounts = providers with a Hermes credential (`hermes auth list`) + providers referenced by configuration:
 each profile's `config.yaml` (`model.provider` = primary, `fallback_providers[].provider` = fallback),
@@ -558,11 +566,29 @@ default model (`provider/model`). Limits come from `hermes usage --provider <id>
 allowlisted env, own process group, 20 s timeout, max 3 in parallel); engines with `account_usage: false`
 are not queried. Account name: `~/.claude.json` `oauthAccount.{emailAddress, organizationName, billingType}`
 for Anthropic; otherwise the credential label from `hermes auth list` when it is an email or an env var
-NAME. Key values and token files are never read. `token_monitor.mask_account_email: true` masks emails.
+NAME (an env var NAME must contain "_", be at most 40 characters and not look like a key, else no name is shown).
+Key values and token files are never read. `token_monitor.mask_account_email: true` masks emails. `hermes`
+stdout is read while the process runs and never buffered beyond 256 KB (more -> `bad_output`).
+
+Side effects of a fetch (CISO rev2 N1). Every `hermes usage` run writes Hermes' own logs (`~/.hermes/logs/agent.log`,
+`errors.log`) and lock/lease files; it never writes credentials or `config.yaml`. `--provider antigravity-oauth`
+additionally runs `agy --version` and `agy -p /usage --output-format json` headless, and each such run writes into
+the Antigravity CLI's data dir `~/.gemini/antigravity-cli`: one new `log/cli-*.log` (about 14-31 KB) plus usually a
+short companion log of the `agy --version` step, one `implicit/<uuid>.pb`, and updates to `cli.log`,
+`cache/onboarding.json` and `conversation_summaries.db` (row count unchanged). Antigravity does not rotate these.
+Hence the 30-minute TTL: with the dashboard open all day that is at most 48 automatic runs per day (was up to 720 at
+120 s), plus manual refreshes (at most 12 per hour). Whether `/usage` counts against the Antigravity model quota is
+not verified. The Token Monitor's own model detection (`GET /api/usage/cli`, Antigravity card) skips logs that
+contain `Print mode: running slash command /usage` and the small log started up to 10 s before each of them, so
+these runs never hide the model really in use. To stop the runs completely set `"account_usage": false` on the
+Antigravity entry of `cli_engines` (the card then shows "limit not available").
 
 ```ts
 interface UsageAccounts {
-  generated_at: string; cache_ttl_s: 120; mask_email: boolean;
+  generated_at: string; cache_ttl_s: 120;  // response cache; each account has its own cache_ttl_s
+  refresh_min_s: 300;                       // manual refresh: at most once per 5 min per provider
+  refreshing: boolean;                      // true = stale answer, a background rebuild is running
+  mask_email: boolean;
   thresholds: { warning: 70; exhausted: 100 };
   accounts: {
     provider: string;                 // "anthropic" | "opencode-go" | ...
@@ -584,11 +610,27 @@ interface UsageAccounts {
     credits: { balance_usd?: number; usage_usd?: number } | null;
     plan: string | null; fetched_at: string | null; source: string | null;
     unavailable_code: null | "no_limit_endpoint" | "no_limit_source" | "timeout" | "bad_output"
-                    | "hermes_missing" | "fetch_failed" | "no_windows" | "provider_unavailable";
-    unavailable_reason: string | null;  // English, or hermes' own text for provider_unavailable
+                    | "hermes_missing" | "fetch_failed" | "no_windows" | "bad_provider"
+                    | "provider_unavailable" | "provider_not_authenticated" | "provider_rate_limited"
+                    | "provider_unsupported" | "provider_error";
+    unavailable_reason: string | null;  // fixed English text of unavailable_code (never hermes' or the provider's
+                                        // own text: that is only mapped to a provider_* code); UI: insights.code.<code>
+    checked_at: string | null;          // local ISO time hermes was last asked for this provider (null = not yet)
+    cache_ttl_s: number;                // this provider's TTL: 120, antigravity-oauth 1800
+    refresh_after_s: number | null;     // seconds (as of generated_at) until a manual refresh is accepted;
+                                        // 0 = now; null = not refreshable (no usage source / account_usage false)
   }[];
 }
 ```
+
+### `POST /api/usage/accounts/refresh?provider=<id>`
+
+Auth: yes (same router; never public). The account card's "Refresh" button: fetches that one provider now,
+ignoring its TTL, then rebuilds and returns the full `UsageAccounts` response (200). Rate limit enforced by the
+backend: at most once per 300 s per provider; the slot is taken before the fetch, so parallel clicks never run
+`hermes` twice. Errors: `400 {detail: "bad_provider"}` (id not `[a-z0-9][a-z0-9._-]{0,47}`), `404 unknown_provider`
+(not in the current response), `409 not_refreshable` (`refresh_after_s` is null), `429 {detail: "rate_limited",
+retry_after_s}` + `Retry-After` header, `422` when `provider` is missing. GET is 405.
 
 Validation (rev2 t_8e7d1ef2, `api/sources/sanitize.py`): `used_percent` must be a finite number in 0..1000 (else
 `null` + status `unknown`) and is clamped to 0..100; `resets_at` must lie within now-1 day..now+400 days and

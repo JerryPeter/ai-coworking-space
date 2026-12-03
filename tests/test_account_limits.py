@@ -109,9 +109,10 @@ check("unavailable: timeout", P("", status="timeout")["unavailable_code"], "time
 check("unavailable: hermes missing", P("", status="missing")["unavailable_code"], "hermes_missing")
 check("unavailable: broken JSON", P("{not json")["unavailable_code"], "bad_output")
 check("unavailable: JSON list", P("[1,2]")["unavailable_code"], "bad_output")
-check("unavailable: provider reason", (P(usage_json("p", [], reason="no oauth"))["unavailable_code"],
-                                       P(usage_json("p", [], reason="no oauth"))["unavailable_reason"]),
-      ("provider_unavailable", "no oauth"))
+check("unavailable: provider reason -> fixed code + fixed text, hermes text never forwarded",
+      (P(usage_json("p", [], reason="no oauth"))["unavailable_code"],
+       P(usage_json("p", [], reason="no oauth"))["unavailable_reason"]),
+      ("provider_not_authenticated", al.UNAVAILABLE_TEXT["provider_not_authenticated"]))
 check("unavailable: no windows", P(usage_json("p", []))["unavailable_code"], "no_windows")
 weird = P(usage_json("p", [win("Weekly", 150), win("Daily", "x"), win("Monthly", float("nan")),
                            {"label": None, "used_percent": 1}, "junk", win("Odd", 5, resets="not-a-date")]))
@@ -188,9 +189,12 @@ PROFILES = {
 }
 
 
+_build_raw = al.build_accounts   # the real one, also while a test patches al.build_accounts
+
+
 def build(fake, mask=False):
     with patch.object(al, "_runner", fake), patch.object(config, "OPENCLAW_HOME", oc_home):
-        return al.build_accounts(home=home, engines_cfg=ENGINES, mask=mask, profiles=list(PROFILES),
+        return _build_raw(home=home, engines_cfg=ENGINES, mask=mask, profiles=list(PROFILES),
                                  profile_cfg=PROFILES.get)
 
 
@@ -239,7 +243,7 @@ n = len(fake.calls)
 build(fake)
 check("cache: second build within TTL -> no new calls", len(fake.calls), n)
 with al._lock:
-    al._snap["anthropic"] = (time.monotonic() - al.CACHE_TTL_S - 1, al._snap["anthropic"][1])
+    al._snap["anthropic"] = (time.monotonic() - al.CACHE_TTL_S - 1, *al._snap["anthropic"][1:])
 build(fake)
 check("cache: expired provider refetched alone", [c[2] for c in fake.calls[n:] if c[0] == "usage"], ["anthropic"])
 check("cache TTL >= 120 s", al.CACHE_TTL_S >= 120, True)
@@ -304,6 +308,8 @@ stub = stub_dir / "hermes"
 pidfile = Path(tmp.name) / "child.pid"
 stub.write_text("#!/bin/sh\n"
                 "if [ \"$1\" = sleep ]; then sleep 30 & echo $! > " + str(pidfile) + "; wait; fi\n"
+                "if [ \"$1\" = big ]; then head -c 3000000 /dev/zero | tr '\\000' x; sleep 30; fi\n"
+                "if [ \"$1\" = rc3 ]; then echo partial; exit 3; fi\n"
                 "env\n")
 stub.chmod(0o755)
 os.environ["OPENCODE_GO_API_KEY"] = KEY_SENTINEL
@@ -331,6 +337,19 @@ with patch.dict(os.environ, {"PATH": str(stub_dir) + os.pathsep + os.environ.get
         except OSError:
             alive = False
     check("timeout: whole process group killed", alive, False)
+    # N2 (rev3): stdout read with a streaming cap, never buffered in full
+    import tracemalloc
+    tracemalloc.start()
+    t0 = time.monotonic()
+    st, rc, out = al.run_hermes(["big"], timeout=10)
+    took = time.monotonic() - t0
+    _cur, peak = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    check("N2 3 MB stdout -> overflow, nothing parsed", (st, rc, out), ("overflow", None, ""))
+    check("N2 overflow returns at once (process group killed, no wait for the 30 s sleep)", took < 5, True)
+    check("N2 peak Python allocation < 1 MB while reading 3 MB", peak < 1024 * 1024, True)
+    check("N2 overflow -> bad_output code", al.parse_usage(st, rc, out)["unavailable_code"], "bad_output")
+    check("N2 exit code still reported after EOF", al.run_hermes(["rc3"], timeout=10), ("ok", 3, "partial\n"))
 with patch.dict(os.environ, {"PATH": str(Path(tmp.name) / "empty")}), patch.object(al, "_runner", al.run_hermes):
     from api.sources import engines as _eng
     with patch.object(_eng, "EXTRA_DIRS", ()):
@@ -444,6 +463,203 @@ check("S3 ~/.claude.json identity: long email / odd org / odd billing -> null", 
     "emailAddress": "user@example.com", "organizationName": "user@example.com's Organization", "billingType": "stripe_subscription"}}))
 check("S3 ~/.claude.json identity: normal values kept", al.claude_identity(idh),
       {"email": "user@example.com", "org": "user@example.com's Organization", "billing": "stripe_subscription"})
+
+
+# ------------------------------------------------------------------ rev3 (N1 TTL/refresh, N3 SWR, N4 labels, N5 codes)
+# N4: env var label must contain "_", be <= 40 chars and pass the secret-pattern check
+for bad in ("AKIAIOSFODNN7EXAMPLE", "AKIA_IOSFODNN7EXAMPLEABCDEFGHIJKL", "A_" + "B" * 40, "NOUNDERSCOREHERE",
+            "SK_LIVE_ABCDEF", "DEADBEEFDEADBEEFDEAD_KEY", "_LEADING", "TRAILING_"):
+    check(f"N4 safe_label rejects env-like {bad[:16]!r}", al.safe_label(bad), (None, None))
+for good in ("OPENROUTER_API_KEY", "OPENCODE_GO_API_KEY", "GEMINI_API_KEY", "A_B"):
+    check(f"N4 safe_label keeps {good!r}", al.safe_label(good), ("api_key_env", good))
+check("N4 auth list row with an access-key-id label -> no name",
+      al.parse_auth_list("prov (1 credential):\n  #1  AKIAIOSFODNN7EXAMPLE  api_key id=x priority=0 manual\n")["prov"][0]["label"], None)
+
+# N5: free text from hermes -> fixed code; the text itself never reaches the response
+for reason, code in (("Not logged in to Antigravity", "provider_not_authenticated"), ("HTTP 401 unauthorized", "provider_not_authenticated"),
+                     ("rate limited (429)", "provider_rate_limited"), ("usage endpoint not supported", "provider_unsupported"),
+                     ("request timed out", "provider_error"), ("upstream error 502", "provider_error"),
+                     ("something odd happened", "provider_unavailable"), (12345, "provider_unavailable")):
+    check(f"N5 reason {str(reason)[:24]!r} -> {code}", al.reason_code(reason), code)
+leak = P(usage_json("p", [], reason="failed reading /home/alice/.secret/token sk-LEAKLEAK https://internal.example/x"))
+check("N5 path/url/key in hermes reason never forwarded", any(s in json.dumps(leak) for s in ("/home/alice", "sk-LEAK", "internal.example")), False)
+check("N5 every code has fixed text", all(isinstance(al.UNAVAILABLE_TEXT.get(c), str) for c in
+      ("timeout", "hermes_missing", "fetch_failed", "no_limit_endpoint", "bad_output", "no_windows", "no_limit_source",
+       "provider_unavailable", "provider_not_authenticated", "provider_rate_limited", "provider_unsupported", "provider_error")), True)
+
+# N1: per-provider TTL - antigravity 30 min, others 120 s
+check("N1 TTL antigravity-oauth >= 30 min", al.ttl_of("antigravity-oauth") >= 1800, True)
+check("N1 TTL other providers stay 120 s", (al.ttl_of("anthropic"), al.ttl_of("openrouter")), (120.0, 120.0))
+al.clear_cache()
+fk = Fake(delay=0)
+res = build(fk)
+by = {x["provider"]: x for x in res["accounts"]}
+check("N1 per-account cache_ttl_s", (by["antigravity-oauth"]["cache_ttl_s"], by["anthropic"]["cache_ttl_s"]), (1800, 120))
+check("N1 checked_at set for queried accounts, null for no-source", (by["anthropic"]["checked_at"] is not None,
+                                                                   by["commandcode"]["checked_at"]), (True, None))
+check("N1 refresh_after_s: 0 = refresh allowed, null = not refreshable",
+      (by["antigravity-oauth"]["refresh_after_s"], by["commandcode"]["refresh_after_s"]), (0, None))
+
+
+def age(provider, seconds):
+    with al._lock:
+        al._snap[provider] = (al._snap[provider][0] - seconds, *al._snap[provider][1:])
+
+
+for p in list(al._snap):
+    age(p, 121)
+n = len(fk.calls)
+build(fk)
+again = sorted(c[2] for c in fk.calls[n:] if c[0] == "usage")
+check("N1 after 121 s: other providers refetched, antigravity NOT", ("antigravity-oauth" in again, "anthropic" in again), (False, True))
+age("antigravity-oauth", 1800)
+n = len(fk.calls)
+build(fk)
+check("N1 after 30 min: antigravity refetched", [c[2] for c in fk.calls[n:] if c[0] == "usage"], ["antigravity-oauth"])
+
+
+# N1/N3: GET never forces; stale-while-revalidate
+class SlowBuild:
+    def __init__(self, delay):
+        self.delay, self.n, self.lock = delay, 0, threading.Lock()
+
+    def __call__(self):
+        with self.lock:
+            self.n += 1
+        time.sleep(self.delay)
+        return build_now()
+
+
+def build_now():
+    """build_accounts() of the fixture setup; al._runner / OPENCLAW_HOME are patched by the caller (thread-safe)."""
+    return _build_raw(home=home, engines_cfg=ENGINES, mask=False, profiles=list(PROFILES), profile_cfg=PROFILES.get)
+
+
+# Never the real hermes from here on (refresh_account() calls provider_usage() directly).
+_rev3_patches = (patch.object(al, "_runner", fk), patch.object(config, "OPENCLAW_HOME", oc_home))
+for _p in _rev3_patches:
+    _p.start()
+
+
+al.clear_cache()
+sb = SlowBuild(0.05)
+with patch.object(al, "build_accounts", sb):
+    first = al.get_accounts()
+    check("N3 cold: first request waits for the build", (first["refreshing"], len(first["accounts"]) > 0), (False, True))
+    n = len(fk.calls)
+    for _ in range(20):           # 20 page reloads / polls within the TTL
+        al.get_accounts()
+    check("N1 page reloads within TTL -> no rebuild, no hermes call", (sb.n, len(fk.calls)), (1, n))
+    sb.delay = 0.6
+    with al._resp_cv:
+        al._resp = (al._resp[0] - al.CACHE_TTL_S - 1, al._resp[1])
+    outs, ths = [], []
+    t0 = time.monotonic()
+    for _ in range(10):
+        th = threading.Thread(target=lambda: outs.append((al.get_accounts(), time.monotonic() - t0)))
+        ths.append(th)
+        th.start()
+    [th.join() for th in ths]
+    check("N3 stale: 10 concurrent requests answered at once with the old snapshot + refreshing",
+          (all(o["refreshing"] and o["accounts"] for o, _ in outs), max(t for _, t in outs) < 0.3), (True, True))
+    time.sleep(0.9)
+    check("N3 stale: exactly one background rebuild", sb.n, 2)
+    check("N3 after rebuild: fresh, refreshing false", al.get_accounts()["refreshing"], False)
+    n = len(fk.calls)
+    check("N3 rebuild did not refetch antigravity (TTL 30 min)", [c for c in fk.calls[n:] if c[2:3] == ("antigravity-oauth",)], [])
+al.clear_cache()
+time.sleep(0.05)
+with patch.object(al, "build_accounts", SlowBuild(1.0)), patch.object(al, "COLD_WAIT_S", 0.2):
+    t0 = time.monotonic()
+    cold = al.get_accounts()
+    check("N3 cold build slower than COLD_WAIT_S -> empty refreshing answer, no long wait",
+          (cold["refreshing"], cold["accounts"], time.monotonic() - t0 < 0.6), (True, [], True))
+    time.sleep(1.1)
+    check("N3 cold build finishes in background", al.get_accounts()["refreshing"], False)
+
+# N1: manual refresh - forced fetch, rate limit 1x / 5 min per provider
+al.clear_cache()
+time.sleep(0.05)
+with patch.object(al, "build_accounts", build_now):
+    al.get_accounts()
+    check("N1 refresh: bad provider -> 400", al.refresh_account("Bad Provider!")[0], 400)
+    check("N1 refresh: unknown provider -> 404", al.refresh_account("nope")[0], 404)
+    check("N1 refresh: account without usage source -> 409", al.refresh_account("commandcode")[0], 409)
+    n = len(fk.calls)
+    st, body = al.refresh_account("antigravity-oauth")
+    check("N1 refresh: 200 + forced fetch of that provider only (cache was fresh)",
+          (st, [c[2] for c in fk.calls[n:] if c[0] == "usage"]), (200, ["antigravity-oauth"]))
+    ag = next(a for a in body["accounts"] if a["provider"] == "antigravity-oauth")
+    check("N1 refresh: response shows refresh_after_s ~300", 295 <= ag["refresh_after_s"] <= 300, True)
+    n = len(fk.calls)
+    st, body = al.refresh_account("antigravity-oauth")
+    check("N1 refresh again at once -> 429 + retry_after, no hermes call",
+          (st, body["detail"], 295 <= body["retry_after_s"] <= 300, len(fk.calls) - n), (429, "rate_limited", True, 0))
+    check("N1 rate limit is per provider (anthropic still allowed)", al.refresh_account("anthropic")[0], 200)
+    with al._lock:
+        al._manual["antigravity-oauth"] -= al.REFRESH_MIN_S + 1
+    check("N1 refresh allowed again after 5 min", al.refresh_account("antigravity-oauth")[0], 200)
+    al.clear_cache()
+    al.get_accounts()
+    slow = Fake(delay=0.3)
+    with patch.object(al, "_runner", slow):
+        rs = []
+        ths = [threading.Thread(target=lambda: rs.append(al.refresh_account("openrouter")[0])) for _ in range(6)]
+        [t.start() for t in ths]
+        [t.join() for t in ths]
+    check("N1 6 parallel refresh clicks -> one 200, five 429, one hermes call",
+          (sorted(rs), len([c for c in slow.calls if c[0] == "usage"])), ([200] + [429] * 5, 1))
+for _p in _rev3_patches:
+    _p.stop()
+check("N1 refresh_min_s echoed", build(fk)["refresh_min_s"], 300)
+check("N1 tests never ran the real hermes", al._runner is al.run_hermes, True)
+
+
+def call2(method: str, path: str, query: str = "", headers: dict | None = None):
+    from api.main import app as _app
+
+    async def go():
+        scope = {"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": method, "scheme": "http",
+                 "path": path, "raw_path": path.encode(), "root_path": "", "query_string": query.encode(),
+                 "headers": [(k.lower().encode(), v.encode()) for k, v in (headers or {}).items()],
+                 "client": ("127.0.0.1", 40000), "server": ("testserver", 80)}
+        sent, first, done = [], [True], asyncio.Event()
+
+        async def receive():
+            if first[0]:
+                first[0] = False
+                return {"type": "http.request", "body": b"", "more_body": False}
+            await done.wait()
+            return {"type": "http.disconnect"}
+
+        async def send(msg):
+            sent.append(msg)
+            if msg["type"] == "http.response.body" and not msg.get("more_body"):
+                done.set()
+
+        await _app(scope, receive, send)
+        start = next(m for m in sent if m["type"] == "http.response.start")
+        hdrs = {k.decode().lower(): v.decode() for k, v in start.get("headers", [])}
+        return start["status"], hdrs, b"".join(m.get("body", b"") for m in sent if m["type"] == "http.response.body")
+    return asyncio.run(go())
+
+
+seen = []
+with patch.object(usage_router, "refresh_account", lambda p: (seen.append(p), (429, {"detail": "rate_limited", "retry_after_s": 123}))[1]):
+    check("N1 endpoint: POST refresh 401 without token", call2("POST", "/api/usage/accounts/refresh", "provider=anthropic")[0], 401)
+    check("N1 endpoint: POST refresh 401 with wrong token",
+          call2("POST", "/api/usage/accounts/refresh", "provider=anthropic", {"Authorization": "Bearer nope"})[0], 401)
+    check("N1 endpoint: unauthenticated calls never reach refresh_account", seen, [])
+    st, hd, body = call2("POST", "/api/usage/accounts/refresh", "provider=anthropic", AUTH)
+    check("N1 endpoint: 429 + Retry-After header", (st, hd.get("retry-after"), json.loads(body)["detail"]), (429, "123", "rate_limited"))
+    check("N1 endpoint: missing provider -> 422", call2("POST", "/api/usage/accounts/refresh", "", AUTH)[0], 422)
+    check("N1 endpoint: GET on refresh path never refreshes (404/405)",
+          call2("GET", "/api/usage/accounts/refresh", "provider=anthropic", AUTH)[0] in (404, 405), True)
+with patch.object(usage_router, "refresh_account", lambda p: (200, {"accounts": [], "refreshing": False})):
+    check("N1 endpoint: 200 body passthrough", call2("POST", "/api/usage/accounts/refresh", "provider=anthropic", AUTH)[0], 200)
+public_paths = [getattr(r, "path", "") for r in app.routes if getattr(r, "path", "").startswith("/api/public")]
+check("N1 refresh route not public", any("refresh" in p for p in public_paths), False)
+al.clear_cache()
 
 tmp.cleanup()
 print(f"{checks - failed}/{checks} passed")

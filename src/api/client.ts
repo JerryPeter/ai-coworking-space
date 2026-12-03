@@ -142,6 +142,7 @@ export const endpoints = {
   usage: "/api/usage/summary?days=30",
   usageLimits: "/api/usage/limits",
   usageAccounts: "/api/usage/accounts",
+  usageAccountRefresh: (provider: string) => `/api/usage/accounts/refresh?provider=${encodeURIComponent(provider)}`,
   cliUsage: "/api/usage/cli?days=30",
   memory: (p: string): MemoryPath => `/api/memory/${encodeURIComponent(p)}`,
   skills: (p: string): SkillsPath => `/api/skills/${encodeURIComponent(p)}`,
@@ -256,6 +257,11 @@ export async function refetch(path: string) {
     e.inflight = null;
     connection.patch({ fetching: Math.max(0, conn.fetching - 1) });
   }
+}
+
+/** Replace the cached data of a GET path with a fresh body (e.g. a POST that returns the full response). */
+export function setData(path: string, data: unknown) {
+  emit(entry(path), { data, error: null, loading: false, updatedAt: Date.now() });
 }
 
 export function refetchAll() {

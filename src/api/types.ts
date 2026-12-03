@@ -402,10 +402,20 @@ export interface AccountLimits {
   source: string | null;
   unavailable_code: string | null;
   unavailable_reason: string | null;
+  /** When hermes was last asked for this provider (null = never in this server run). */
+  checked_at: string | null;
+  /** This provider's own cache TTL (antigravity-oauth 1800 s: each fetch runs `agy -p /usage`). */
+  cache_ttl_s: number;
+  /** Seconds until POST /api/usage/accounts/refresh is accepted, as of generated_at (0 = now; null = no usage source). */
+  refresh_after_s: number | null;
 }
 export interface UsageAccounts {
   generated_at: string;
   cache_ttl_s: number;
+  /** Manual refresh: at most once per this many seconds per provider (backend-enforced, 429 + Retry-After). */
+  refresh_min_s: number;
+  /** true = stale answer while one background rebuild runs (stale-while-revalidate). */
+  refreshing: boolean;
   mask_email: boolean;
   thresholds: { warning: number; exhausted: number };
   accounts: AccountLimits[];

@@ -85,8 +85,9 @@ def get_limits() -> dict:
     claude_windows = [{"label": w["label"], "used_percent": w["used_percent"],
                        "remaining_percent": w["remaining_percent"] if w["remaining_percent"] is not None else 100.0,
                        "resets_at": w["resets_at"]} for w in snap["windows"]]
-    if snap["unavailable_code"] == "provider_unavailable":
-        claude_reason, claude_code = snap["unavailable_reason"], None   # hermes' own reason text
+    if (snap["unavailable_code"] or "").startswith("provider_"):
+        # fixed English text of the mapped code (hermes' free text is never forwarded, rev3 N5)
+        claude_reason, claude_code = snap["unavailable_reason"], snap["unavailable_code"]
     elif not snap["available"]:
         claude_reason, claude_code = "Failed to fetch", "claude_fetch_failed"
     else:

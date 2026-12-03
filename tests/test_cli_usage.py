@@ -448,6 +448,41 @@ s3 = Path(tmp.name) / "edge" / "sym3"
 os.symlink(Path(tmp.name) / "foreign.log", s3 / "log" / "x.log")
 check("R4 symlinked antigravity log not read", cli_usage._agy_models(s3 / "log"), (None, []))
 
+# rev3 N1: logs written by the Token Monitor's own `agy -p /usage` runs (and their `agy --version` companion log
+# seconds before) never hide the model really in use, however many of them there are.
+ul = Path(tmp.name) / "edge" / "agyusage" / "log"
+ul.mkdir(parents=True)
+USAGE_LOG = ("I1203 00:08:59 print.go:12] Print mode: running slash command /usage\n"
+             "I1203 00:08:59 model: gemini-usage-default\n") + "x" * 14000
+
+
+def agy_log(name: str, text: str, ts: float):
+    (ul / name).write_text(text)
+    os.utime(ul / name, (ts, ts))
+
+
+def stamp(ts: float) -> str:
+    return "cli-" + time.strftime("%Y%m%d_%H%M%S", time.localtime(ts)) + ".log"
+
+
+base_ts = NOW - 30 * 86400
+agy_log(stamp(base_ts), "I start\nusing model gemini-real-pro for turn\n", base_ts)
+agy_log(stamp(base_ts + 600), "I start\nusing model gemini-normal-x for turn\n", base_ts + 600)   # 60+ s before a /usage
+for i in range(250):                                   # > AGY_LOG_SCAN_MAX (200) /usage runs, all newer
+    t_u = base_ts + 3600 + i * 1800
+    agy_log(stamp(t_u - 1), "I Language server version: 1\nmodel: gemini-companion-y\n", t_u - 1)   # --version step
+    agy_log(stamp(t_u), USAGE_LOG, t_u)
+agy_log(stamp(base_ts + 660), USAGE_LOG, base_ts + 660)
+check("N1 agy: 250 newer /usage logs + companions -> real model still detected",
+      cli_usage._agy_models(ul), ("gemini-normal-x", ["gemini-real-pro"]))
+check("N1 agy: /usage log classified once, cached",
+      sum(1 for k in cli_usage._agy_usage_cache if k[0].startswith(str(ul))) >= 251, True)
+big = USAGE_LOG + "y" * (cli_usage.AGY_USAGE_LOG_MAX + 10) + "\nmodel: gemini-big-session\n"
+agy_log(stamp(NOW - 60), big, NOW - 60)               # a real (large) session that merely mentions /usage
+check("N1 agy: large session log mentioning /usage is NOT filtered", cli_usage._agy_models(ul)[0], "gemini-big-session")
+check("N1 agy: marker regex matches the real agy line",
+      bool(cli_usage._AGY_USAGE_MARK.search(b"I1202 23:14:30.1 x.go:1] Print mode: running slash command /usage")), True)
+
 # S2: extreme numbers never raise and never reach the JSON as NaN/Infinity
 NUM_CASES = {
     "ts 1e30": '{"timestamp": 1e30, "model": "m", "usage": {"inputTokens": 1}}',
