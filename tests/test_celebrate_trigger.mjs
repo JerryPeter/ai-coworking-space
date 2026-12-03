@@ -44,8 +44,10 @@ function run(tr, from, to) {
 // --- idle flicker inside a long job does not celebrate ---
 {
   const tr = new CompletionTrigger();
-  tr.observe("a", "working", 0); tr.observe("a", "idle", 60 * S); tr.observe("a", "working", 65 * S);
-  check("idle for one poll then working again -> no celebration", run(tr, 60 * S, 90 * S).length, 0);
+  tr.observe("a", "working", 0); tr.observe("a", "idle", 60 * S);
+  const early = run(tr, 60 * S, 64.75 * S); // polls keep running while the idle blip is visible
+  tr.observe("a", "working", 65 * S);
+  check("idle for one poll then working again -> no celebration", early.length + run(tr, 65 * S, 90 * S).length, 0);
 }
 // --- working -> offline / error / meeting is not a finished task ---
 for (const st of ["offline", "error", "meeting"]) {
@@ -83,6 +85,18 @@ for (const st of ["offline", "error", "meeting"]) {
   check("cooldown: 2 celebrations total", fired.length, 2);
   check("cooldown: second is the merged queue", fired[1]?.[1], ["b", "c"]);
   check("cooldown: second waits >= cooldownMs", (fired[1]?.[0] ?? 0) - (fired[0]?.[0] ?? 0) >= TRIGGER_DEFAULTS.cooldownMs, true);
+}
+// --- cooldown is the spec value (>= 8 s) and actually delays a lone follower ---
+{
+  check("cooldown spec value 8-10 s", TRIGGER_DEFAULTS.cooldownMs >= 8_000 && TRIGGER_DEFAULTS.cooldownMs <= 10_000, true);
+  check("confirm window longer than one 5 s poll", TRIGGER_DEFAULTS.confirmMs > 5_000, true);
+  const tr = new CompletionTrigger();
+  tr.observe("a", "working", 0); tr.observe("b", "working", 0);
+  tr.observe("a", "idle", 30 * S);
+  const first = run(tr, 30 * S, 38 * S); // a fires at 37.5 s
+  tr.observe("b", "idle", 38 * S);     // b confirmed at 44 s, still inside a's cooldown
+  const second = run(tr, 38.25 * S, 60 * S);
+  check("lone follower waits for the cooldown", [first.length, second.length, second[0]?.[0] - first[0]?.[0] >= 8_000], [1, 1, true]);
 }
 // --- rebaseline (tab back from hidden): backlog never replays ---
 {
