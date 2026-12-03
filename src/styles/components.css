@@ -529,7 +529,7 @@ button.chip:hover { border-color: var(--border-strong); color: var(--text-primar
 .office[data-style="3"] { --bar: rgba(30, 31, 34, .94); --bar-fg: #f3ead9; --bar-dim: #a59d90; --bar-on: #e0405a; --bar-ink: #f3ead9; --sep: rgba(255, 255, 255, .12); --accent: #e0405a; --agent-bg: #141517; --agent-fg: #f3ead9; }
 .office .th-bar, .office .th-brand, .office .th-zoom button { background: var(--bar); color: var(--bar-fg); border: 0; border-radius: 12px; box-shadow: 0 6px 18px rgba(0, 0, 0, .25); backdrop-filter: none; -webkit-backdrop-filter: none; }
 .office[data-style="2"] .th-bar, .office[data-style="2"] .th-brand, .office[data-style="2"] .th-zoom button { border: 1px solid #e3e9f2; box-shadow: 0 8px 24px rgba(31, 60, 120, .12); }
-.th-bar { padding: 4px; max-width: calc(100% - 360px); overflow-x: auto; scrollbar-width: none; flex-wrap: nowrap; }
+.th-bar { padding: 4px; max-width: calc(100% - 340px); overflow-x: auto; scrollbar-width: none; flex-wrap: nowrap; }
 .th-bar::-webkit-scrollbar { display: none; }
 .office .th-bar .ov-sep { background: var(--sep); margin: 0 4px; }
 .office .th-bar .segmented { height: 34px; padding: 0; gap: 2px; flex: none; }
@@ -573,6 +573,15 @@ button.chip:hover { border-color: var(--border-strong); color: var(--text-primar
 .office .o3d-list button.o3d-off .o3d-avatar img { filter: grayscale(.7) brightness(.8); }
 @media (max-width: 1100px) { .th-bar { max-width: calc(100% - 32px); } .office .o3d-roster { top: 72px; } .office .o3d-toggle { top: 78px; } .office .o3d-toggle.closed { top: 72px; } }
 @media (max-width: 780px) { .office .o3d-roster { bottom: 116px; top: auto; } .th-brand span:not(.th-state) { display: none; } }
+/* rev4 "Lantai 13": on a phone the toolbar was a hidden-scrollbar strip cut mid-label and partly covered by the
+   roster toggle (x), so floor labels were read as fragments ("Lantai 1" + a "3" from a clipped neighbour). Wrap it
+   instead: every floor button stays whole and the bar ends left of the toggle. */
+@media (max-width: 780px) {
+  .office:not(.live-page) .th-bar { max-width: calc(100% - 72px); flex-wrap: wrap; overflow: visible; row-gap: 2px; }
+  .office:not(.live-page) .th-bar .segmented { flex-wrap: wrap; height: auto; flex: 0 1 auto; }
+  .office:not(.live-page) .th-bar .segmented button { min-height: 32px; }
+  .office:not(.live-page) .th-bar .ov-sep { display: none; }
+}
 /* ---- Roster tabs (Agents / Rooms): segmented-control look, full width under the roster header. */
 .roster-tabs { display: flex; flex: none; height: 32px; margin: 8px 10px 2px; padding: 2px; gap: 2px; border-radius: var(--radius-md); background: var(--bg-surface); border: 1px solid var(--border-default); }
 .roster-tab-btn { flex: 1; min-width: 0; border: 0; background: transparent; padding: 0 12px; border-radius: 6px; font-size: var(--text-sm); font-weight: 500; color: var(--text-secondary); cursor: pointer; transition: background-color var(--dur-fast), color var(--dur-fast); }

@@ -247,7 +247,9 @@ function AccountFreshness({ a, generatedAt, nowMs }: { a: AccountLimits; generat
   const [blockedUntil, setBlockedUntil] = useState(0);
   const gen = new Date(generatedAt).getTime();
   const serverUntil = a.refresh_after_s != null && Number.isFinite(gen) ? gen + a.refresh_after_s * 1000 : 0;
-  const waitS = Math.max(0, (Math.max(serverUntil, blockedUntil) - nowMs) / 1000);
+  // rev4: nowMs ticks every 30 s and is captured before the first response, so on load it can be older than
+  // generated_at -> a phantom wait kept the button disabled for up to 30 s. Never judge with a stale clock.
+  const waitS = Math.max(0, (Math.max(serverUntil, blockedUntil) - Math.max(nowMs, Date.now())) / 1000);
   const ttlMin = Math.round(a.cache_ttl_s / 60);
   const onClick = async () => {
     setBusy(true);
@@ -307,7 +309,9 @@ function AccountCard({ a, nowMs, generatedAt }: { a: AccountLimits; nowMs: numbe
             )}
           </>
         )}
-        <AccountFreshness a={a} generatedAt={generatedAt} nowMs={nowMs} />
+        {/* rev4: no usage source at all (refresh_after_s null, e.g. Command Code) = nothing is ever fetched, so no
+            "never fetched" line and no Refresh button; the badge + reason already say "limit not available". */}
+        {a.refresh_after_s != null && <AccountFreshness a={a} generatedAt={generatedAt} nowMs={nowMs} />}
       </div>
     </div>
   );
