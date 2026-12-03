@@ -2,7 +2,7 @@
 // allowlisted fields: name/role/colour/desk/status). The scene runs in publicMode, so the detail panel never
 // shows task, reason or activity times. Selecting an agent never changes the URL.
 import { ChevronDown, ChevronUp, House, Minus, Moon, Plus, RotateCw, Sun, Tag } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { CLAUDE_AGENT_ID, ENGINE_PREFIX, OPENCODE_AGENT_ID, OfficeScene3D, STATUS, webglAvailable, type AgentStatus, type OpenCodeState, type Preset } from "../office/OfficeScene3D";
 import { MODE_KEY, readMode, readTod, store, TOD_KEY, type TimeOfDay } from "../office/palettes";
 import { LIVE_MOTION_KEY, orbitSpeed, readMotion, writeMotion, type MotionPrefs } from "../office/motionPrefs";
@@ -61,19 +61,19 @@ const isMobile = () => window.matchMedia?.("(max-width: 599px)").matches ?? fals
 
 type Load = { data: PublicOffice | null; disabled: boolean; error: boolean; okAt: number | null };
 
+function popPlace(anchor: HTMLElement): CSSProperties {
+  const r = anchor.getBoundingClientRect();
+  return window.innerWidth <= 600 ? { top: r.bottom + 8, left: 12, right: 12 } : { top: r.bottom + 8, right: Math.max(8, window.innerWidth - r.right) };
+}
+
 /** Non-modal settings popover anchored below its trigger. Rendered outside the toolbar (which scrolls/clips),
  *  so it is `position: fixed` with coordinates taken from the trigger; <=600 px it spans the width (12 px margins). */
 function MotionPopover({ anchor, onClose, children }: { anchor: HTMLButtonElement; onClose: (refocus: boolean) => void; children: ReactNode }) {
   const box = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState<CSSProperties>({ visibility: "hidden" });
-  useLayoutEffect(() => {
-    const place = () => {
-      const r = anchor.getBoundingClientRect();
-      setPos(window.innerWidth <= 600
-        ? { top: r.bottom + 8, left: 12, right: 12 }
-        : { top: r.bottom + 8, right: Math.max(8, window.innerWidth - r.right) });
-    };
-    place();
+  // Placed on the first render (not hidden-then-shown) so the initial focus() below lands on a visible input.
+  const [pos, setPos] = useState<CSSProperties>(() => popPlace(anchor));
+  useEffect(() => {
+    const place = () => setPos(popPlace(anchor));
     window.addEventListener("resize", place);
     return () => window.removeEventListener("resize", place);
   }, [anchor]);
