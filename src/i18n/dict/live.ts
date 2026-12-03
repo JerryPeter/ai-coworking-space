@@ -17,6 +17,9 @@ export const en = {
   "live.locale": "Language",
   "live.toolbar.show": "Show toolbar",
   "live.toolbar.hide": "Hide toolbar",
+  "live.tb.orbit": "Orbit & celebration settings",
+  "live.popover.celebrate": "Celebration",
+  "live.popover.sound": "Sound",
 };
 
 export const id: Dict<typeof en> = {
@@ -35,4 +38,7 @@ export const id: Dict<typeof en> = {
   "live.locale": "Bahasa",
   "live.toolbar.show": "Tampilkan toolbar",
   "live.toolbar.hide": "Sembunyikan toolbar",
+  "live.tb.orbit": "Pengaturan putar & perayaan",
+  "live.popover.celebrate": "Perayaan",
+  "live.popover.sound": "Suara",
 };

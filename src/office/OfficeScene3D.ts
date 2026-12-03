@@ -25,6 +25,8 @@ import type { TimeOfDay } from "./palettes";
 import { createNACs, type NacCrowd } from "./nac";
 import { Bulb, disposeBulbShared, setBulbNight } from "./bulb";
 import { t as tr, type TKey } from "../i18n";
+import { CompletionTrigger } from "./celebrateTrigger";
+import { CELEBRATION_S, CelebrationFX, CheerOverlay, cheerFor } from "./celebrate";
 
 export type { TimeOfDay, FloorMode, Scope, StyleNo, Weather };
 /** Floor selector value: 1-3 = one floor, 4 = roof, "all" = whole building, "x" = floors split vertically. */
@@ -97,6 +99,8 @@ export interface SceneOptions {
   publicMode?: boolean;
   /** Add a third "Options" tab to the right-hand panel; its (empty) body is `optionsPane`, filled by the caller. */
   optionsTab?: boolean;
+  /** A task-finished celebration started; `names` = display names of the finishers (never task titles/ids). */
+  onCelebrate?: (names: string[]) => void;
 }
 
 export function webglAvailable(): boolean {
@@ -174,6 +178,8 @@ const ENGINE_SLOTS: [number, number][] = [
 ];
 /** Idle/standby emissive of config-driven engine orbs (OpenCode keeps its darker 0.15). */
 const ENGINE_IDLE_EM = 0.4;
+/** Idle seconds after the last camera input before auto orbit resumes. */
+const ORBIT_IDLE_RESUME = 4;
 /** Gap (world units) between the top of a config engine orb and the bottom of its name tag. */
 const ENGINE_TAG_GAP = 0.2;
 /** deskIdx of engine orbs = ENGINE_DESK0 + slot: never a real desk, keeps roster order stable. */
@@ -402,6 +408,10 @@ export class OfficeScene3D {
   private showLabels = true;
   private tween: { ft: THREE.Vector3; fp: THREE.Vector3; tt: THREE.Vector3; tp: THREE.Vector3; k: number; dur: number } | null = null;
   private reduce: boolean;
+  private orbitWanted = false;
+  /** Seconds left before auto orbit resumes after camera input. */
+  private orbitHold = 0;
+  private userDragging = false;
   private tod: TimeOfDay = "day";
   private dirty = true;
   private detailClock = 0;
@@ -415,6 +425,14 @@ export class OfficeScene3D {
   private prevColorManagement: boolean;
   private camK = 1;
   private opts: SceneOptions;
+  // Task-finished celebration (celebrateTrigger.ts decides, celebrate.ts draws).
+  private trigger = new CompletionTrigger();
+  private fx: CelebrationFX;
+  private agentCheer = new CheerOverlay();
+  private cheerT = -1;
+  private winnerIds = new Set<string>();
+  private celebrateOn = true;
+  private feet: THREE.Vector3[] = Array.from({ length: 8 }, () => new THREE.Vector3());
 
   // DOM: roster + detail panel, owned by the scene.
   private ui: { root: HTMLElement; toggle: HTMLButtonElement; title: HTMLElement; tally: HTMLElement; list: HTMLUListElement; detail: HTMLElement; dl: HTMLDListElement; dName: HTMLElement };
@@ -452,9 +470,13 @@ export class OfficeScene3D {
     this.controls.maxPolarAngle = 86 * D2R;
     this.controls.autoRotateSpeed = 0.6;
     this.controls.addEventListener("start", this.onControlsStart);
+    this.controls.addEventListener("end", this.onControlsEnd);
 
     this.th = createTownHall(this.scene, this.renderer.capabilities.maxTextureSize >= 4096 ? 4096 : 2048);
     this.nacs = createNACs(this.th); // background NACs + receptionist (scenery, not selectable)
+    this.fx = new CelebrationFX({ reduce: this.reduce, mobile: window.matchMedia("(max-width: 767px)").matches });
+    this.scene.add(this.fx.root); // scene ROOT: stays visible whatever floors are hidden/split
+    document.addEventListener("visibilitychange", this.onVisibility);
     this.buildGraph();
 
     // The old left-hand room panel is gone (merged into the roster as a tab): drop its stale preference once.
@@ -479,7 +501,8 @@ export class OfficeScene3D {
   /** Create or update one agent from real API data. `name` = display name. */
   setAgentState(id: string, status: AgentStatus, name: string, task?: string | null, meta: AgentMeta = {}) {
     let a = this.byId.get(id);
-    if (!a) { this.addAgent(id, status, name, task, meta); return; }
+    if (!a) { this.addAgent(id, status, name, task, meta); this.observe(this.byId.get(id), status); return; }
+    this.observe(a, status);
     const d = a.data, prev = d.status;
     let changed = false;
     if (d.name !== name) { d.name = name; changed = true; }
@@ -538,6 +561,36 @@ export class OfficeScene3D {
     for (const a of [...this.agents]) if (!keep.has(a.data.id)) this.removeAgent(a);
   }
   agentIds(): string[] { return this.agents.map((a) => a.data.id); }
+  /** Ids of person agents (no orbs/engines), roster order; used by the dev-only celebration test hook. */
+  humanoidIds(): string[] { return this.agents.filter((a) => this.humanoid(a)).map((a) => a.data.id); }
+
+  /**
+   * Celebrate finished agents (ids from the CompletionTrigger, or the dev test hook). Unknown/non-humanoid ids are
+   * ignored; nothing valid = no-op. Reduced motion: sparkles only, no cheering.
+   */
+  celebrate(ids: string[]) {
+    const winners: Agent3D[] = [];
+    for (const id of ids) {
+      const a = this.byId.get(id);
+      if (a && this.humanoid(a) && !winners.includes(a) && winners.length < this.feet.length) winners.push(a);
+    }
+    if (!winners.length) return;
+    this.scene.updateMatrixWorld();
+    const pos = winners.map((a, i) => a.group.getWorldPosition(this.feet[i])); // pooled vectors
+    this.fx.start(pos);
+    if (!this.reduce) {
+      this.nacs.cheer();
+      this.winnerIds.clear(); for (const a of winners) this.winnerIds.add(a.data.id);
+      this.cheerT = 0;
+    }
+    this.opts.onCelebrate?.(winners.map((a) => a.data.name));
+  }
+
+  /** Celebration preference (Options / popover). Off also stops a running celebration. */
+  setCelebrations(on: boolean) {
+    this.celebrateOn = on;
+    if (!on) { this.fx.stop(); this.cheerT = -1; this.winnerIds.clear(); }
+  }
 
   /** Floor selector (floor 1/2/3, roof, all, split floors). */
   preset(p: Preset, opts?: { instant?: boolean }) { this.setMode(p, false, !!opts?.instant); }
@@ -554,7 +607,11 @@ export class OfficeScene3D {
   setLowWalls(on: boolean) { this.th.setLow(on); }
   setWoodFloor(on: boolean) { this.th.setWood(on); }
   setVendors(on: boolean) { this.th.setVendors(on); }
-  setAutoRotate(on: boolean) { this.controls.autoRotate = on && !this.reduce; }
+  /** Auto orbit preference. Reduced motion only changes the UI default (off); an explicit opt-in is honoured. */
+  setAutoRotate(on: boolean) { this.orbitWanted = on; this.applyOrbit(); }
+  /** Signed OrbitControls.autoRotateSpeed (see motionPrefs.orbitSpeed). */
+  setOrbitSpeed(signed: number) { if (Number.isFinite(signed)) this.controls.autoRotateSpeed = signed; }
+  private applyOrbit() { this.controls.autoRotate = this.orbitWanted && this.orbitHold <= 0 && !this.tween && !this.userDragging; }
   /** Body of the "Options" tab (only with `optionsTab`); the caller renders the settings into it. */
   get optionsPane(): HTMLElement | null { return this.tabs.options?.pane ?? null; }
   /** Back to the reference's home view (whole building). */
@@ -572,12 +629,15 @@ export class OfficeScene3D {
 
   dispose() {
     cancelAnimationFrame(this.raf); this.raf = 0;
+    document.removeEventListener("visibilitychange", this.onVisibility);
     this.ro.disconnect();
     const c = this.renderer.domElement;
     c.removeEventListener("pointerdown", this.onDown);
     c.removeEventListener("pointerup", this.onUp);
     this.controls.removeEventListener("start", this.onControlsStart);
+    this.controls.removeEventListener("end", this.onControlsEnd);
     this.controls.dispose();
+    this.fx.dispose(); // before the traverse: the FX owns (and frees) its pooled geometry/materials/textures
     const disposed = new Set<unknown>();
     const kill = (x: { dispose(): void } | null | undefined) => { if (x && !disposed.has(x)) { disposed.add(x); x.dispose(); } };
     this.scene.traverse((o) => {
@@ -1174,7 +1234,33 @@ export class OfficeScene3D {
     this.dirty = true;
   }
 
+  /** People only: the Claude orb, OpenCode and config engines never celebrate. */
+  private humanoid(a: Agent3D): boolean { return !a.orb && !a.terminal && !a.data.engine; }
+
+  private observe(a: Agent3D | undefined, status: AgentStatus) {
+    if (a && this.humanoid(a)) this.trigger.observe(a.data.id, status, performance.now());
+  }
+
+  private onVisibility = () => { if (document.visibilityState === "visible") this.trigger.rebaseline(performance.now()); };
+
+  /** Cheer overlay on agent rigs, applied AFTER stepAgent (body.position.y + arm rotations only; labels untouched). */
+  private stepCheer(dt: number) {
+    if (this.reduce) { this.cheerT = -1; return; }
+    this.cheerT += dt;
+    if (this.cheerT >= CELEBRATION_S) { this.cheerT = -1; this.winnerIds.clear(); return; }
+    let i = 0;
+    for (const a of this.agents) {
+      if (!this.humanoid(a)) continue;
+      i++;
+      if (a.data.status === "offline" || a.pose === "lie") continue;
+      const seated = a.pose === "sit" || a.pose === "type" || a.pose === "game";
+      if (this.winnerIds.has(a.data.id)) this.agentCheer.apply(a, "winner", this.cheerT, 0, seated);
+      else { const c = cheerFor(i, seated); this.agentCheer.apply(a, c.kind, this.cheerT, c.delay, seated); }
+    }
+  }
+
   private removeAgent(a: Agent3D) {
+    this.trigger.forget(a.data.id); this.winnerIds.delete(a.data.id);
     if (a.spot && a.spot.by === a) a.spot.by = null;
     a.atSpot = false; this.deskGlow(a); this.ctoFX(a);
     a.group.parent?.remove(a.group);
@@ -1615,7 +1701,10 @@ export class OfficeScene3D {
   private applyTheme() { this.th.setNight(this.tod === "night"); setBulbNight(this.tod === "night"); }
 
   // ================================================================== events + loop
-  private onControlsStart = () => { this.tween = null; };
+  // OrbitControls fires start/end for drag and touch, and back to back for every wheel step, so this pair covers all
+  // camera input; the idle countdown runs on frame dt (not a timer) so a hidden tab does not burn it.
+  private onControlsStart = () => { this.tween = null; this.userDragging = true; this.orbitHold = ORBIT_IDLE_RESUME; };
+  private onControlsEnd = () => { this.userDragging = false; this.orbitHold = ORBIT_IDLE_RESUME; };
   private onDown = (e: PointerEvent) => { this.down = { x: e.clientX, y: e.clientY }; };
   private onUp = (e: PointerEvent) => {
     if (!this.down) return;
@@ -1658,6 +1747,8 @@ export class OfficeScene3D {
   }
   private frame = (now: number) => {
     this.raf = requestAnimationFrame(this.frame);
+    // Long frame gap (tab throttled, debugger, sleep): status changes seen meanwhile must not replay as celebrations.
+    if (now - this.last > 10_000) this.trigger.rebaseline(now);
     // Reference caps dt at 0.05 s; 0.25 keeps walking real-time on slow (software-GL) machines.
     const dt = Math.min(Math.max(0, (now - this.last) / 1000), 0.25); this.last = now;
     this.elapsed += dt;
@@ -1671,11 +1762,18 @@ export class OfficeScene3D {
       this.controls.target.lerpVectors(tw.ft, tw.tt, e); this.camera.position.lerpVectors(tw.fp, tw.tp, e);
       if (k >= 1) this.tween = null;
     }
-    this.controls.update();
+    if (!this.userDragging && this.orbitHold > 0) this.orbitHold = Math.max(0, this.orbitHold - dt);
+    this.applyOrbit();
+    this.controls.update(dt); // dt-based so the auto orbit speed does not depend on the frame rate
     this.clampView();
     // Halo-only size boost so a lit bulb stays readable from the overview camera (home view is ~175 m away).
     this.camK = 1 + THREE.MathUtils.clamp((this.camera.position.distanceTo(this.controls.target) - 20) / 150, 0, 1) * 3.5;
+    const won = this.trigger.poll(now);
+    if (won && this.celebrateOn) this.celebrate(won);
+    this.fx.update(dt, this.camK); // real dt also with reduced motion (the FX then only shows the sparkles)
+    this.agentCheer.restore(); // undo last frame's cheer pose before the normal animation runs
     for (const a of this.agents) { if (a.orb) this.stepOrb(a, dt, t); else if (a.terminal) this.stepTerminal(a, dt, t); else this.stepAgent(a, dt, t); }
+    if (this.cheerT >= 0) this.stepCheer(dt);
     this.detailClock += dt;
     if (this.detailClock > 1) { this.detailClock = 0; if (this.selected) this.renderDetail(); }
     if (this.dirty) { this.dirty = false; this.renderRoster(); }

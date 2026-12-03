@@ -20,6 +20,7 @@
 // global t), so prefers-reduced-motion (dt=0) freezes rallies/jumps cleanly instead of jumping ahead on resume.
 import * as THREE from "three";
 import { FT, wx, wz, type TownHall } from "./townhall";
+import { CELEBRATION_S, CheerOverlay, cheerFor, type CheerKind, type Rig } from "./celebrate";
 
 const NAC_SCALE = 0.85;
 const GREYS = ["#888888", "#999999", "#8f8f8f", "#949494"];
@@ -86,7 +87,12 @@ interface Nac {
   seated?: boolean;
 }
 
-export interface NacCrowd { count: number; update(dt: number, t: number): void }
+export interface NacCrowd {
+  count: number;
+  update(dt: number, t: number): void;
+  /** Task-finished celebration: every NAC pauses and hops / claps / waves for CELEBRATION_S (swimmers keep swimming). */
+  cheer(): void;
+}
 
 export function createNACs(th: TownHall): NacCrowd {
   const mats = new Map<string, THREE.Material>(), geos = new Map<string, THREE.BufferGeometry>();
@@ -101,6 +107,12 @@ export function createNACs(th: TownHall): NacCrowd {
   const antennaGeo = geo("nacAnt", () => new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(
     new THREE.Vector3(0, 0, 0), new THREE.Vector3(0.005, 0.085, 0), new THREE.Vector3(0.075, 0.1, 0.03)), 10, 0.013, 6, false));
   const beadGeo = geo("nacBead", () => new THREE.SphereGeometry(0.028, 8, 6));
+
+  // Every built rig (walkers, receptionist, sports) for the celebration overlay; seated ones never hop.
+  type NacRig = Rig & { legL: THREE.Group };
+  const rigs: NacRig[] = [], seatedRigs = new Set<NacRig>();
+  const overlay = new CheerOverlay();
+  let cheerT = -1, cheers: { kind: CheerKind; delay: number }[] = [];
 
   /** Agent-shaped body (faces +z like OfficeScene3D agents), model units before NAC_SCALE. */
   function build(o: { shirt: string; pants: string; skin: string; hair: string; long?: boolean; reception?: boolean }) {
@@ -127,7 +139,9 @@ export function createNACs(th: TownHall): NacCrowd {
     const legL = limb(-0.11, 0.45, 0.17, 0.45, 0.19, o.pants), legR = limb(0.11, 0.45, 0.17, 0.45, 0.19, o.pants);
     const armL = limb(-0.29, 0.91, 0.13, 0.42, 0.15, o.shirt), armR = limb(0.29, 0.91, 0.13, 0.42, 0.15, o.shirt);
     for (const a of [armL, armR]) box(a, 0.11, 0.08, 0.12, 0, -0.5, 0, o.skin, false); // hands
-    return { root, body, head, legL, legR, armL, armR };
+    const rig = { root, body, head, legL, legR, armL, armR };
+    rigs.push(rig);
+    return rig;
   }
 
   const parentOf = (w: 0 | 1 | 2 | 3) => (w === 0 ? th.site : th.floors[w]);
@@ -144,7 +158,7 @@ export function createNACs(th: TownHall): NacCrowd {
       const SEAT = 0.42; // crate top (lower than the receptionist's 0.62 chair)
       m.body.position.y = SEAT - 0.45 * NAC_SCALE;
       m.legL.rotation.x = m.legR.rotation.x = -Math.PI / 2;
-      n.seated = true;
+      n.seated = true; seatedRigs.add(m);
       box(th.site, 0.5, 0.45, 0.5, wx(s.a[0]), s.y ?? 0.04, wz(s.a[1]), "#8a6a43");
     }
     nacs.push(n);
@@ -170,7 +184,7 @@ export function createNACs(th: TownHall): NacCrowd {
     box(ch, 0.42, 0.45, 0.06, 0, SEAT + 0.05, -0.22, "#1f2124");
     r.root.position.set(wx(1190), FT, wz(1668)); r.root.rotation.y = FACE.W;
     th.floors[1].add(r.root);
-    nacs.push({ ...r, toB: true, pause: 0, speed: 0, ph: 0.4, baseRot: FACE.W, seated: true });
+    nacs.push({ ...r, toB: true, pause: 0, speed: 0, ph: 0.4, baseRot: FACE.W, seated: true }); seatedRigs.add(r);
   }
 
   /* ================= Sports NAC (Task 1, sports-NAC brief 2026-11-23) =================
@@ -355,6 +369,7 @@ export function createNACs(th: TownHall): NacCrowd {
     m.body.position.y = SEAT - 0.45 * NAC_SCALE;
     m.legL.rotation.x = m.legR.rotation.x = -Math.PI / 2;
     m.armL.rotation.x = m.armR.rotation.x = -0.3; // relaxed, static
+    seatedRigs.add(m);
     th.site.add(m.root);
     let clock = 0; const ph = (px * 0.013) % (Math.PI * 2);
     return {
@@ -413,9 +428,19 @@ export function createNACs(th: TownHall): NacCrowd {
   return {
     count: nacs.length + SPORTS_NAC_COUNT,
     update(dt: number, t: number) {
-      if (dt <= 0) return;
-      for (const n of nacs) step(n, dt, t);
+      if (dt <= 0) return; // reduced motion: frozen, and no cheering either
+      overlay.restore(); // undo last frame's cheer pose before the normal animation runs
+      const cheering = cheerT >= 0;
+      for (const n of nacs) step(n, cheering ? 0 : dt, t); // walkers stop where they are while cheering
       for (const s of sports) s.update(dt);
+      if (!cheering) return;
+      cheerT += dt;
+      if (cheerT >= CELEBRATION_S) { cheerT = -1; return; }
+      rigs.forEach((r, i) => { if (r.legL.visible) overlay.apply(r, cheers[i].kind, cheerT, cheers[i].delay, seatedRigs.has(r)); }); // swimmers (legs hidden) skip
+    },
+    cheer() {
+      if (cheers.length !== rigs.length) cheers = rigs.map((r, i) => cheerFor(i, seatedRigs.has(r)));
+      cheerT = 0;
     },
   };
 }
