@@ -900,3 +900,15 @@ table.simple td { padding: 8px; border-bottom: 1px solid var(--border-subtle); }
   .ob-batch-actions .btn { flex: 1 1 140px; }
   .ob-batch-item-head { flex-wrap: wrap; }
 }
+
+/* Task-finished toast (dashboard Office + /live): top centre under the toolbar, above the canvas, never clickable. */
+.celebrate-toast { position: absolute; top: 72px; left: 50%; transform: translateX(-50%); z-index: 8; pointer-events: none; width: max-content; max-width: min(420px, calc(100% - 32px)); }
+.celebrate-toast-msg { display: block; padding: 9px 16px; border-radius: 12px; background: var(--bar, var(--bg-surface-elevated)); color: var(--bar-ink, var(--text-primary)); box-shadow: 0 6px 18px rgba(0, 0, 0, .25); font-size: 14px; font-weight: 600; line-height: 1.35; text-align: center; overflow-wrap: anywhere; }
+.celebrate-toast.is-in .celebrate-toast-msg { animation: celebrate-toast-in 250ms ease-out both; }
+.celebrate-toast.is-out .celebrate-toast-msg { animation: celebrate-toast-fade 200ms ease-in reverse both; }
+@keyframes celebrate-toast-in { from { opacity: 0; transform: translateY(-12px); } to { opacity: 1; transform: none; } }
+@keyframes celebrate-toast-fade { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .celebrate-toast.is-in .celebrate-toast-msg { animation: celebrate-toast-fade 150ms ease-out both; } .celebrate-toast.is-out .celebrate-toast-msg { animation-duration: 150ms; } }
+/* Small screens: the toolbar wraps/collapses and the roster docks low, so the toast sits bottom centre between
+   the bottom-left controls and the zoom buttons. */
+@media (max-width: 780px) { .celebrate-toast { top: auto; bottom: 16px; max-width: calc(100% - 140px); } }
