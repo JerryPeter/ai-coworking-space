@@ -1,6 +1,7 @@
 // Auto orbit + celebration controls shared by the dashboard Options tab and the /live popover.
 // Stateless: the caller owns the MotionPrefs state and persistence (separate storage keys per page).
 import { t, type TKey } from "../i18n";
+import { unlockAudio } from "./popSound";
 import type { MotionPrefs } from "./motionPrefs";
 
 const LEVELS: readonly TKey[] = ["office.opt.orbitLvl1", "office.opt.orbitLvl2", "office.opt.orbitLvl3", "office.opt.orbitLvl4", "office.opt.orbitLvl5"];
@@ -45,7 +46,7 @@ export function CelebrateFields({ prefs, onChange, labels }: Omit<Props, "name">
   return (
     <>
       <label className="opt-chk"><input type="checkbox" checked={prefs.celebrate} onChange={(e) => set({ celebrate: e.target.checked })} /> {t(labels.celebrate)}</label>
-      <label className="opt-chk"><input type="checkbox" checked={prefs.sound} onChange={(e) => set({ sound: e.target.checked })} /> {t(labels.sound)}</label>
+      <label className="opt-chk"><input type="checkbox" checked={prefs.sound} onChange={(e) => { if (e.target.checked) unlockAudio(); set({ sound: e.target.checked }); }} /> {t(labels.sound)}</label>
     </>
   );
 }
