@@ -1,10 +1,12 @@
 // Public read-only 3D office (/live). Data comes ONLY from GET /api/public/office (no Authorization header,
 // allowlisted fields: name/role/colour/desk/status). The scene runs in publicMode, so the detail panel never
 // shows task, reason or activity times. Selecting an agent never changes the URL.
-import { ChevronDown, ChevronUp, House, Minus, Moon, Plus, Sun, Tag } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { ChevronDown, ChevronUp, House, Minus, Moon, Plus, RotateCw, Sun, Tag } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { CLAUDE_AGENT_ID, ENGINE_PREFIX, OPENCODE_AGENT_ID, OfficeScene3D, STATUS, webglAvailable, type AgentStatus, type OpenCodeState, type Preset } from "../office/OfficeScene3D";
 import { MODE_KEY, readMode, readTod, store, TOD_KEY, type TimeOfDay } from "../office/palettes";
+import { LIVE_MOTION_KEY, orbitSpeed, readMotion, writeMotion, type MotionPrefs } from "../office/motionPrefs";
+import { CelebrateFields, OrbitFields } from "../office/MotionFields";
 import { LOCALES, setServerLocale, setUserLocale, t, useLocale, type TKey } from "../i18n";
 
 const ENDPOINT = "/api/public/office";
@@ -59,6 +61,45 @@ const isMobile = () => window.matchMedia?.("(max-width: 599px)").matches ?? fals
 
 type Load = { data: PublicOffice | null; disabled: boolean; error: boolean; okAt: number | null };
 
+/** Non-modal settings popover anchored below its trigger. Rendered outside the toolbar (which scrolls/clips),
+ *  so it is `position: fixed` with coordinates taken from the trigger; <=600 px it spans the width (12 px margins). */
+function MotionPopover({ anchor, onClose, children }: { anchor: HTMLButtonElement; onClose: (refocus: boolean) => void; children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<CSSProperties>({ visibility: "hidden" });
+  useLayoutEffect(() => {
+    const place = () => {
+      const r = anchor.getBoundingClientRect();
+      setPos(window.innerWidth <= 600
+        ? { top: r.bottom + 8, left: 12, right: 12 }
+        : { top: r.bottom + 8, right: Math.max(8, window.innerWidth - r.right) });
+    };
+    place();
+    window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, [anchor]);
+  useEffect(() => {
+    box.current?.querySelector<HTMLElement>("input")?.focus();
+    const onDown = (e: PointerEvent) => {
+      const n = e.target as Node;
+      if (!box.current?.contains(n) && !anchor.contains(n)) onClose(false);
+    };
+    document.addEventListener("pointerdown", onDown, true);
+    return () => document.removeEventListener("pointerdown", onDown, true);
+  }, [anchor, onClose]);
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key === "Escape") { e.stopPropagation(); onClose(true); return; }
+    if (e.key !== "Tab" || e.shiftKey) return;
+    // Last control: loop back to the trigger instead of escaping into the scene.
+    const items = [...(box.current?.querySelectorAll<HTMLElement>("input:not(:disabled)") ?? [])];
+    if (items.length && document.activeElement === items[items.length - 1]) { e.preventDefault(); anchor.focus(); }
+  };
+  return (
+    <div ref={box} id="live-motion" className="live-pop" role="dialog" aria-label={t("live.tb.orbit")} style={pos} onKeyDown={onKey}>
+      {children}
+    </div>
+  );
+}
+
 /** Poll the public endpoint every 5 s (paused while the tab is hidden). Keeps the last good payload on errors. */
 function usePublicOffice(): Load {
   const [st, setSt] = useState<Load>({ data: null, disabled: false, error: false, okAt: null });
@@ -103,8 +144,14 @@ export default function LiveOffice() {
   const [tod, setTod] = useState<TimeOfDay>(readTod);
   const [labels, setLabels] = useState(() => { try { return localStorage.getItem(LABELS_KEY) !== "0"; } catch { return true; } });
   const [tbOpen, setTbOpen] = useState(() => !isMobile());
-  const ui = useRef({ preset, tod, labels });
-  ui.current = { preset, tod, labels };
+  // Orbit + celebration prefs for /live (own key; reduced motion with nothing saved -> orbit off by default).
+  const [motion, setMotionState] = useState<MotionPrefs>(() => readMotion(LIVE_MOTION_KEY));
+  const setMotion = (next: MotionPrefs) => { setMotionState(next); writeMotion(LIVE_MOTION_KEY, next); };
+  const [popOpen, setPopOpen] = useState(false);
+  const popBtn = useRef<HTMLButtonElement>(null);
+  const closePop = useCallback((refocus: boolean) => { setPopOpen(false); if (refocus) popBtn.current?.focus(); }, []);
+  const ui = useRef({ preset, tod, labels, motion });
+  ui.current = { preset, tod, labels, motion };
   const sceneOk = gl && !sceneError && !disabled;
 
   useEffect(() => { document.title = t("live.title"); }, [locale]);
@@ -129,8 +176,17 @@ export default function LiveOffice() {
     s.setLabels(ui.current.labels);
     s.setTimeOfDay(ui.current.tod, { instant: true });
     if (ui.current.preset !== "all") s.preset(ui.current.preset, { instant: true });
+    s.setOrbitSpeed(orbitSpeed(ui.current.motion)); s.setAutoRotate(ui.current.motion.orbit);
     return () => { s.dispose(); scene.current = null; setReady(false); };
   }, [sceneOk, locale]);
+
+  useEffect(() => {
+    const s = scene.current; if (!s) return;
+    s.setOrbitSpeed(orbitSpeed(motion)); s.setAutoRotate(motion.orbit);
+  }, [motion, ready]);
+
+  // The trigger lives in the toolbar: collapsing the toolbar closes the popover.
+  useEffect(() => { if (!tbOpen) setPopOpen(false); }, [tbOpen]);
 
   // Push the public payload into the scene (re-runs on `ready`, so a fresh scene gets it at once).
   useEffect(() => {
@@ -251,8 +307,19 @@ export default function LiveOffice() {
           <div className="segmented">
             <button className="icon" aria-pressed={labels} aria-label={t("office.tb.labels")} title={t("office.tb.labelsTitle")} onClick={toggleLabels}><Tag size={16} /></button>
             <button className="icon" aria-label={t("office.tb.reset")} title={t("office.tb.resetTitle")} onClick={() => scene.current?.resetCamera()}><House size={16} /></button>
+            <button ref={popBtn} type="button" aria-label={t("live.tb.orbit")} title={t("live.tb.orbit")}
+              aria-haspopup="dialog" aria-expanded={popOpen} aria-controls={popOpen ? "live-motion" : undefined}
+              className={`icon${motion.orbit ? " is-on" : ""}`}
+              onClick={() => setPopOpen(!popOpen)}><RotateCw size={16} /></button>
           </div>
         </div>
+        {popOpen && popBtn.current && (
+          <MotionPopover anchor={popBtn.current} onClose={closePop}>
+            <OrbitFields prefs={motion} onChange={setMotion} name="live-orbit" />
+            <hr className="live-pop-sep" />
+            <CelebrateFields prefs={motion} onChange={setMotion} labels={{ celebrate: "live.popover.celebrate", sound: "live.popover.sound" }} />
+          </MotionPopover>
+        )}
         {corner}
         <div className="th-zoom">
           <button className="ov" aria-label={t("office.tb.zoomIn")} title={t("office.tb.zoomIn")} onClick={() => scene.current?.zoom(0.75)}><Plus size={18} /></button>
