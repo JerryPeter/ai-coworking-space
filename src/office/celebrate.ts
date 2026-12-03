@@ -6,7 +6,7 @@
 // - CheerOverlay: additive "cheer" pose (hop / hands up / clap / wave) for agent and NAC rigs. The caller restores
 //   the previous frame's overlay BEFORE its normal animation update and applies the new one after it, so the normal
 //   animation state (walk cycles, sports clocks, decays) never sees or accumulates the overlay.
-// Design values: briefs/2026-12-03_orbit_celebrate_spec.md (Bulma) with CTO scale corrections (home camera is
+// Design values: the UI/UX design spec with CTO scale corrections (home camera is
 // ~175 m away: rain confetti and fireworks are sized to stay readable there).
 import * as THREE from "three";
 

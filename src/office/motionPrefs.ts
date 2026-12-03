@@ -18,7 +18,7 @@ export const MOTION_KEY = "mc.office.motion";
 export const LIVE_MOTION_KEY = "mc.live.motion";
 export const MOTION_DEFAULTS: MotionPrefs = { orbit: false, speed: 3, dir: 1, celebrate: true, sound: false };
 
-/** OrbitControls.autoRotateSpeed per level (2.0 = one turn per 30 s). Final values: Bulma spec + CTO render check. */
+/** OrbitControls.autoRotateSpeed per level (2.0 = one turn per 30 s). Final values: UI/UX spec + CTO render check. */
 export const ORBIT_SPEEDS: readonly number[] = [0.35, 0.6, 1.0, 1.6, 2.4];
 
 /** Signed autoRotateSpeed (OrbitControls: positive moves the camera clockwise seen from above, so the building
