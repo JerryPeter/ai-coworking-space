@@ -7,6 +7,8 @@ import { CLAUDE_AGENT_ID, ENGINE_PREFIX, OPENCODE_AGENT_ID, OfficeScene3D, STATU
 import { MODE_KEY, readMode, readTod, store, TOD_KEY, type TimeOfDay } from "../office/palettes";
 import { LIVE_MOTION_KEY, orbitSpeed, readMotion, writeMotion, type MotionPrefs } from "../office/motionPrefs";
 import { CelebrateFields, OrbitFields } from "../office/MotionFields";
+import CelebrateToast from "../office/CelebrateToast";
+import { playPop } from "../office/popSound";
 import { LOCALES, setServerLocale, setUserLocale, t, useLocale, type TKey } from "../i18n";
 
 const ENDPOINT = "/api/public/office";
@@ -148,6 +150,7 @@ export default function LiveOffice() {
   const [motion, setMotionState] = useState<MotionPrefs>(() => readMotion(LIVE_MOTION_KEY));
   const setMotion = (next: MotionPrefs) => { setMotionState(next); writeMotion(LIVE_MOTION_KEY, next); };
   const [popOpen, setPopOpen] = useState(false);
+  const [toast, setToast] = useState<{ names: string[]; seq: number }>({ names: [], seq: 0 });
   const popBtn = useRef<HTMLButtonElement>(null);
   const closePop = useCallback((refocus: boolean) => { setPopOpen(false); if (refocus) popBtn.current?.focus(); }, []);
   const ui = useRef({ preset, tod, labels, motion });
@@ -165,6 +168,11 @@ export default function LiveOffice() {
       s = new OfficeScene3D(host.current, {
         publicMode: true,
         onFirstFrame: () => setReady(true),
+        // Names are the public displayName from the feed; the toast never shows task titles or ids.
+        onCelebrate: (names) => {
+          setToast((p) => ({ names, seq: p.seq + 1 }));
+          if (ui.current.motion.sound) playPop();
+        },
         onPresetChange: (p) => { setPresetState(p); store(MODE_KEY, String(p)); },
         reducedMotion,
       });
@@ -177,13 +185,25 @@ export default function LiveOffice() {
     s.setTimeOfDay(ui.current.tod, { instant: true });
     if (ui.current.preset !== "all") s.preset(ui.current.preset, { instant: true });
     s.setOrbitSpeed(orbitSpeed(ui.current.motion)); s.setAutoRotate(ui.current.motion.orbit);
+    s.setCelebrations(ui.current.motion.celebrate);
     return () => { s.dispose(); scene.current = null; setReady(false); };
   }, [sceneOk, locale]);
 
   useEffect(() => {
     const s = scene.current; if (!s) return;
     s.setOrbitSpeed(orbitSpeed(motion)); s.setAutoRotate(motion.orbit);
+    s.setCelebrations(motion.celebrate);
   }, [motion, ready]);
+
+  // Dev-only test hook: ?celebrate=test celebrates the first two person agents 2 s after the scene is ready.
+  // Guarded by import.meta.env.DEV so the whole block is dropped from production builds.
+  useEffect(() => {
+    if (import.meta.env.DEV) {
+      if (!ready || !/[?&]celebrate=test(&|$)/.test(window.location.search + window.location.hash)) return;
+      const id = window.setTimeout(() => { const s = scene.current; if (s) s.celebrate(s.humanoidIds().slice(0, 2)); }, 2000);
+      return () => window.clearTimeout(id);
+    }
+  }, [ready]);
 
   // The trigger lives in the toolbar: collapsing the toolbar closes the popover.
   useEffect(() => { if (!tbOpen) setPopOpen(false); }, [tbOpen]);
@@ -281,6 +301,7 @@ export default function LiveOffice() {
     <main className="office live-page" data-style="1">
       <div className="office-frame">
         <div ref={host} className={`office-canvas${ready ? " ready" : ""}`} />
+        <CelebrateToast names={toast.names} seq={toast.seq} />
         {!ready && (
           <div className="live-loading" role="status">
             <span className="live-spinner spin" aria-hidden="true" />

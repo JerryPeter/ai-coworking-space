@@ -22,6 +22,8 @@ import { identity, rosterIndex } from "../theme/agents";
 import { t, type TKey } from "../i18n";
 import { MOTION_KEY, orbitSpeed, readMotion, writeMotion, type MotionPrefs } from "../office/motionPrefs";
 import { CelebrateFields, OrbitFields } from "../office/MotionFields";
+import CelebrateToast from "../office/CelebrateToast";
+import { playPop } from "../office/popSound";
 
 // Dictionary keys (translated at render time, never at module load).
 const FLOORS: { p: Preset; label: TKey; title: TKey }[] = [
@@ -103,6 +105,7 @@ export default function Office() {
   // Orbit + celebration prefs (persisted). Reduced motion with nothing saved -> orbit off (MOTION_DEFAULTS).
   const [motion, setMotionState] = useState<MotionPrefs>(() => readMotion(MOTION_KEY));
   const setMotion = (next: MotionPrefs) => { setMotionState(next); writeMotion(MOTION_KEY, next); };
+  const [toast, setToast] = useState<{ names: string[]; seq: number }>({ names: [], seq: 0 });
   /** Body of the scene panel's "Options" tab; the display settings are portalled into it. */
   const [optPane, setOptPane] = useState<HTMLElement | null>(null);
   const ui = useRef({ tod, preset, visual, motion });
@@ -124,6 +127,10 @@ export default function Office() {
         onPresetChange: (p) => { setPresetState(p); store(MODE_KEY, String(p)); },
         reducedMotion,
         optionsTab: true,
+        onCelebrate: (names) => {
+          setToast((p) => ({ names, seq: p.seq + 1 }));
+          if (ui.current.motion.sound) playPop();
+        },
       });
     } catch (e) {
       setSceneError((e as Error).message);
@@ -137,6 +144,7 @@ export default function Office() {
     s.setTimeOfDay(ui.current.tod, { instant: true });
     if (ui.current.preset !== "all") s.preset(ui.current.preset, { instant: true });
     s.setOrbitSpeed(orbitSpeed(ui.current.motion)); s.setAutoRotate(ui.current.motion.orbit);
+    s.setCelebrations(ui.current.motion.celebrate);
     return () => { setOptPane(null); s.dispose(); scene.current = null; setReady(false); };
   }, [sceneOk]);
 
@@ -154,7 +162,18 @@ export default function Office() {
   useEffect(() => {
     const s = scene.current; if (!s) return;
     s.setOrbitSpeed(orbitSpeed(motion)); s.setAutoRotate(motion.orbit);
+    s.setCelebrations(motion.celebrate);
   }, [motion, ready]);
+
+  // Dev-only test hook: ?celebrate=test celebrates the first two person agents 2 s after the scene is ready.
+  // Guarded by import.meta.env.DEV so the whole block is dropped from production builds.
+  useEffect(() => {
+    if (import.meta.env.DEV) {
+      if (!ready || !/[?&]celebrate=test(&|$)/.test(window.location.search + window.location.hash)) return;
+      const id = window.setTimeout(() => { const s = scene.current; if (s) s.celebrate(s.humanoidIds().slice(0, 2)); }, 2000);
+      return () => window.clearTimeout(id);
+    }
+  }, [ready]);
 
   const chooseTod = (next: TimeOfDay) => {
     if (next === tod) return;
@@ -263,6 +282,7 @@ export default function Office() {
     <div className="office" data-style={visual.style}>
       <div className="office-frame">
         <div ref={host} className={`office-canvas${ready ? " ready" : ""}`} />
+        <CelebrateToast names={toast.names} seq={toast.seq} />
         <div className="ov ov-tl th-bar" role="toolbar" aria-label={t("office.tb.aria")}>
           <select className="th-sel" aria-label={t("office.tb.styleAria")} title={t("office.tb.styleTitle")} value={visual.style}
             onChange={(e) => setVisual("style", Number(e.target.value) as VisualPrefs["style"])}>
