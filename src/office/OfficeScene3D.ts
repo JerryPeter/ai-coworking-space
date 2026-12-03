@@ -174,6 +174,8 @@ const ENGINE_SLOTS: [number, number][] = [
 ];
 /** Idle/standby emissive of config-driven engine orbs (OpenCode keeps its darker 0.15). */
 const ENGINE_IDLE_EM = 0.4;
+/** Idle seconds after the last camera input before auto orbit resumes. */
+const ORBIT_IDLE_RESUME = 4;
 /** Gap (world units) between the top of a config engine orb and the bottom of its name tag. */
 const ENGINE_TAG_GAP = 0.2;
 /** deskIdx of engine orbs = ENGINE_DESK0 + slot: never a real desk, keeps roster order stable. */
@@ -402,6 +404,10 @@ export class OfficeScene3D {
   private showLabels = true;
   private tween: { ft: THREE.Vector3; fp: THREE.Vector3; tt: THREE.Vector3; tp: THREE.Vector3; k: number; dur: number } | null = null;
   private reduce: boolean;
+  private orbitWanted = false;
+  /** Seconds left before auto orbit resumes after camera input. */
+  private orbitHold = 0;
+  private userDragging = false;
   private tod: TimeOfDay = "day";
   private dirty = true;
   private detailClock = 0;
@@ -452,6 +458,7 @@ export class OfficeScene3D {
     this.controls.maxPolarAngle = 86 * D2R;
     this.controls.autoRotateSpeed = 0.6;
     this.controls.addEventListener("start", this.onControlsStart);
+    this.controls.addEventListener("end", this.onControlsEnd);
 
     this.th = createTownHall(this.scene, this.renderer.capabilities.maxTextureSize >= 4096 ? 4096 : 2048);
     this.nacs = createNACs(this.th); // background NACs + receptionist (scenery, not selectable)
@@ -554,7 +561,11 @@ export class OfficeScene3D {
   setLowWalls(on: boolean) { this.th.setLow(on); }
   setWoodFloor(on: boolean) { this.th.setWood(on); }
   setVendors(on: boolean) { this.th.setVendors(on); }
-  setAutoRotate(on: boolean) { this.controls.autoRotate = on && !this.reduce; }
+  /** Auto orbit preference. Reduced motion only changes the UI default (off); an explicit opt-in is honoured. */
+  setAutoRotate(on: boolean) { this.orbitWanted = on; this.applyOrbit(); }
+  /** Signed OrbitControls.autoRotateSpeed (see motionPrefs.orbitSpeed). */
+  setOrbitSpeed(signed: number) { if (Number.isFinite(signed)) this.controls.autoRotateSpeed = signed; }
+  private applyOrbit() { this.controls.autoRotate = this.orbitWanted && this.orbitHold <= 0 && !this.tween && !this.userDragging; }
   /** Body of the "Options" tab (only with `optionsTab`); the caller renders the settings into it. */
   get optionsPane(): HTMLElement | null { return this.tabs.options?.pane ?? null; }
   /** Back to the reference's home view (whole building). */
@@ -577,6 +588,7 @@ export class OfficeScene3D {
     c.removeEventListener("pointerdown", this.onDown);
     c.removeEventListener("pointerup", this.onUp);
     this.controls.removeEventListener("start", this.onControlsStart);
+    this.controls.removeEventListener("end", this.onControlsEnd);
     this.controls.dispose();
     const disposed = new Set<unknown>();
     const kill = (x: { dispose(): void } | null | undefined) => { if (x && !disposed.has(x)) { disposed.add(x); x.dispose(); } };
@@ -1615,7 +1627,10 @@ export class OfficeScene3D {
   private applyTheme() { this.th.setNight(this.tod === "night"); setBulbNight(this.tod === "night"); }
 
   // ================================================================== events + loop
-  private onControlsStart = () => { this.tween = null; };
+  // OrbitControls fires start/end for drag and touch, and back to back for every wheel step, so this pair covers all
+  // camera input; the idle countdown runs on frame dt (not a timer) so a hidden tab does not burn it.
+  private onControlsStart = () => { this.tween = null; this.userDragging = true; this.orbitHold = ORBIT_IDLE_RESUME; };
+  private onControlsEnd = () => { this.userDragging = false; this.orbitHold = ORBIT_IDLE_RESUME; };
   private onDown = (e: PointerEvent) => { this.down = { x: e.clientX, y: e.clientY }; };
   private onUp = (e: PointerEvent) => {
     if (!this.down) return;
@@ -1671,7 +1686,9 @@ export class OfficeScene3D {
       this.controls.target.lerpVectors(tw.ft, tw.tt, e); this.camera.position.lerpVectors(tw.fp, tw.tp, e);
       if (k >= 1) this.tween = null;
     }
-    this.controls.update();
+    if (!this.userDragging && this.orbitHold > 0) this.orbitHold = Math.max(0, this.orbitHold - dt);
+    this.applyOrbit();
+    this.controls.update(dt); // dt-based so the auto orbit speed does not depend on the frame rate
     this.clampView();
     // Halo-only size boost so a lit bulb stays readable from the overview camera (home view is ~175 m away).
     this.camK = 1 + THREE.MathUtils.clamp((this.camera.position.distanceTo(this.controls.target) - 20) / 150, 0, 1) * 3.5;
