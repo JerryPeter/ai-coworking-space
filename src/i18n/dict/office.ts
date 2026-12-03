@@ -212,9 +212,9 @@ export const en = {
   "office.opt.celebrateTitle": "Celebration",
   "office.opt.celebrate": "Celebrate finished tasks",
   "office.opt.celebrateSound": "Celebration sound",
-  "office.toast.one": "🎉 {name} finished a task!",
-  "office.toast.list": "🎉 {names} finished a task!",
-  "office.toast.many": "🎉 {n} agents finished a task!",
+  "office.toast.one": "{name} finished a task!",
+  "office.toast.list": "{names} finished a task!",
+  "office.toast.many": "{n} agents finished a task!",
   "office.toast.and": "&",
 
   // ---- footer
@@ -423,9 +423,9 @@ export const id: Dict<typeof en> = {
   "office.opt.celebrateTitle": "Perayaan",
   "office.opt.celebrate": "Perayaan tugas selesai",
   "office.opt.celebrateSound": "Suara perayaan",
-  "office.toast.one": "🎉 {name} menyelesaikan tugas!",
-  "office.toast.list": "🎉 {names} menyelesaikan tugas!",
-  "office.toast.many": "🎉 {n} agen menyelesaikan tugas!",
+  "office.toast.one": "{name} menyelesaikan tugas!",
+  "office.toast.list": "{names} menyelesaikan tugas!",
+  "office.toast.many": "{n} agen menyelesaikan tugas!",
   "office.toast.and": "dan",
 
   "office.foot.hint": "Kantor virtual 3D · klik agent untuk detail",

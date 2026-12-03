@@ -1,7 +1,9 @@
 // "Task finished" toast shared by the dashboard Office and /live. Shows agent display names only (never task
 // titles or ids). A new `seq` re-shows it; 4 s visible, then a 0.2 s fade out. Motion lives in components.css
-// (.celebrate-toast; prefers-reduced-motion = fade only). Deliberately no api/client/theme imports (/live bundle).
+// (.celebrate-toast; prefers-reduced-motion = fade only). Icon is lucide's PartyPopper (SVG, no emoji font
+// dependency: the toast text has no emoji glyph, so a missing emoji font can never render as a tofu box, rev1).
 import { useEffect, useState } from "react";
+import { PartyPopper } from "lucide-react";
 import { t, useLocale } from "../i18n";
 
 export const TOAST_MS = 4000;
@@ -34,7 +36,12 @@ export default function CelebrateToast({ names, seq }: { names: string[]; seq: n
   // The live region stays mounted so screen readers pick up the change; empty while hidden.
   return (
     <div className={`celebrate-toast${phase === "hidden" ? "" : ` is-${phase}`}`} role="status" aria-live="polite" aria-atomic="true">
-      {phase === "hidden" ? null : <span key={seq} className="celebrate-toast-msg">{toastText(names)}</span>}
+      {phase === "hidden" ? null : (
+        <span key={seq} className="celebrate-toast-msg">
+          <PartyPopper aria-hidden="true" focusable="false" className="celebrate-toast-icon" size={16} strokeWidth={2.25} />
+          {toastText(names)}
+        </span>
+      )}
     </div>
   );
 }

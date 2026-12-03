@@ -129,14 +129,14 @@ export class CelebrationFX {
         this.cp[o] = w.x + (R() - 0.5) * 0.6; this.cp[o + 1] = w.y + 2.5; this.cp[o + 2] = w.z + (R() - 0.5) * 0.6;
         const a = R() * Math.PI * 2, up = 0.45 + R() * 0.55, sp = 2.5 + R() * 2.5, hz = Math.sqrt(1 - up * up);
         this.cv[o] = Math.cos(a) * hz * sp; this.cv[o + 1] = up * sp + 1.5; this.cv[o + 2] = Math.sin(a) * hz * sp;
-        this.cm[m] = 0; this.cm[m + 1] = 2.6 + R() * 1.2; this.cm[m + 2] = 0.22 * (0.7 + R() * 0.6);
+        this.cm[m] = 0; this.cm[m + 1] = 2.6 + R() * 1.2; this.cm[m + 2] = 0.44 * (0.7 + R() * 0.6); // rev1: 2x (0.22 -> 0.44), camera-readable burst pieces
       } else {
         const mx = 6, mz = 6;
         this.cp[o] = BLD.x0 - mx + R() * (BLD.x1 - BLD.x0 + 2 * mx);
         this.cp[o + 1] = BLD.roof + 3 + R() * 9;
         this.cp[o + 2] = BLD.z0 - mz + R() * (BLD.z1 - BLD.z0 + 2 * mz);
         this.cv[o] = (R() - 0.5) * 1.2; this.cv[o + 1] = -0.5 - R() * 1.5; this.cv[o + 2] = (R() - 0.5) * 1.2;
-        this.cm[m] = R() * 1.6; this.cm[m + 1] = 2.6 + R() * 0.8; this.cm[m + 2] = 0.5 * (0.7 + R() * 0.6);
+        this.cm[m] = R() * 1.6; this.cm[m + 1] = 2.6 + R() * 0.8; this.cm[m + 2] = 1.0 * (0.7 + R() * 0.6); // rev1: 2x (0.5 -> 1.0), rain readable over the roof
       }
       this.cm[m + 3] = R() * Math.PI * 2;
       this.cr[o] = R() * 6; this.cr[o + 1] = R() * 6; this.cr[o + 2] = R() * 6;
