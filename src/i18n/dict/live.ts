@@ -20,6 +20,18 @@ export const en = {
   "live.tb.orbit": "Orbit & celebration settings",
   "live.popover.celebrate": "Celebration",
   "live.popover.sound": "Sound",
+  // "How it works" panel. {owner} = public_office.owner_name; the *None variants are used when it is unset.
+  // {icon} marks where the PartyPopper icon is drawn (never an emoji).
+  "live.howto.title": "How it works",
+  "live.howto.close": "Close",
+  "live.howto.owner": "Only tasks from the owner, {owner}, are carried out here.",
+  "live.howto.ownerNone": "Only tasks from the owner are carried out here.",
+  "live.howto.what": "What is this: the 3D virtual office of {owner}'s AI agents, where they work in real time. Each character is one AI agent with its own role.",
+  "live.howto.whatNone": "What is this: the 3D virtual office of the owner's AI agents, where they work in real time. Each character is one AI agent with its own role.",
+  "live.howto.who": "Who's here: Hawa (coordinator) plus CTO, developer, UI/UX, security, creative and video agents; glowing orbs = AI coding engines (Claude Code, OpenCode, etc.); grey figures are background extras.",
+  "live.howto.status": "Status colors: Working (desk lamp lit) / Idle (lounge, coffee corner) / {icon} celebration when a task finishes.",
+  "live.howto.controls": "Controls: drag to orbit the camera, scroll/pinch to zoom, floor buttons to switch floors, auto‑orbit toggle for automatic rotation.",
+  "live.howto.privacy": "Privacy: only agent names & status are shown publicly — no task content; data refreshes every few seconds.",
 };
 
 export const id: Dict<typeof en> = {
@@ -41,4 +53,14 @@ export const id: Dict<typeof en> = {
   "live.tb.orbit": "Pengaturan putar & perayaan",
   "live.popover.celebrate": "Perayaan",
   "live.popover.sound": "Suara",
+  "live.howto.title": "Apa yang ada di sini?",
+  "live.howto.close": "Tutup",
+  "live.howto.owner": "Hanya tugas dari pemilik, {owner}, yang dijalankan di sini.",
+  "live.howto.ownerNone": "Hanya tugas dari pemilik yang dijalankan di sini.",
+  "live.howto.what": "Apa ini: kantor virtual 3D tempat AI Agent milik {owner} bekerja secara real-time. Setiap karakter adalah satu agen AI dengan perannya masing-masing.",
+  "live.howto.whatNone": "Apa ini: kantor virtual 3D tempat AI Agent milik pemilik bekerja secara real-time. Setiap karakter adalah satu agen AI dengan perannya masing-masing.",
+  "live.howto.who": "Siapa saja: Hawa (koordinator) bersama agen CTO, developer, UI/UX, keamanan, kreatif, dan video; bola bercahaya = mesin coding AI (Claude Code, OpenCode, dll.); karakter abu-abu adalah figuran.",
+  "live.howto.status": "Arti status: Bekerja (lampu meja menyala) / Idle (lounge, coffee corner) / perayaan {icon} saat tugas selesai.",
+  "live.howto.controls": "Cara kontrol: geser untuk memutar kamera, scroll/cubit untuk zoom, tombol lantai untuk pindah lantai, tombol auto‑orbit untuk putar otomatis.",
+  "live.howto.privacy": "Privasi: hanya nama & status agen yang ditampilkan ke publik, tanpa isi/konten tugas; data diperbarui tiap beberapa detik.",
 };

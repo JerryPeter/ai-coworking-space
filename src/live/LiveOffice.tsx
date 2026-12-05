@@ -10,6 +10,7 @@ import { CelebrateFields, OrbitFields } from "../office/MotionFields";
 import CelebrateToast from "../office/CelebrateToast";
 import { playPop } from "../office/popSound";
 import { LOCALES, setServerLocale, setUserLocale, t, useLocale, type TKey } from "../i18n";
+import { HowItWorksPanel, HowItWorksTrigger, useCompact, useHowItWorks } from "./HowItWorks";
 
 const ENDPOINT = "/api/public/office";
 const POLL_MS = 5_000;
@@ -34,6 +35,8 @@ interface PublicOffice {
   tools: { claude: PublicStatus; opencode: "working" | "standby" | "offline" };
   /** CLI engines (opaque ids); builtin ones are already covered by `tools`. Absent on older APIs. */
   engines?: PublicEngine[];
+  /** public_office.owner_name for the "How it works" panel; null when unset. Absent on older APIs. */
+  owner_name?: string | null;
   generated_at: string;
 }
 interface PublicEngine {
@@ -153,6 +156,8 @@ export default function LiveOffice() {
   const [toast, setToast] = useState<{ names: string[]; seq: number }>({ names: [], seq: 0 });
   const popBtn = useRef<HTMLButtonElement>(null);
   const closePop = useCallback((refocus: boolean) => { setPopOpen(false); if (refocus) popBtn.current?.focus(); }, []);
+  const howto = useHowItWorks();
+  const compact = useCompact();
   const ui = useRef({ preset, tod, labels, motion });
   ui.current = { preset, tod, labels, motion };
   const sceneOk = gl && !sceneError && !disabled;
@@ -269,6 +274,7 @@ export default function LiveOffice() {
           <button key={l} type="button" aria-pressed={locale === l} onClick={() => setUserLocale(l)}>{l.toUpperCase()}</button>
         ))}
       </div>
+      {sceneOk && compact && <HowItWorksTrigger open={howto.open} compact onToggle={howto.toggle} btnRef={howto.btnRef} />}
     </div>
   );
 
@@ -342,6 +348,8 @@ export default function LiveOffice() {
           </MotionPopover>
         )}
         {corner}
+        {!compact && <HowItWorksTrigger open={howto.open} compact={false} onToggle={howto.toggle} btnRef={howto.btnRef} />}
+        {howto.open && <HowItWorksPanel compact={compact} owner={data?.owner_name} onClose={howto.close} anchor={howto.btnRef} />}
         <div className="th-zoom">
           <button className="ov" aria-label={t("office.tb.zoomIn")} title={t("office.tb.zoomIn")} onClick={() => scene.current?.zoom(0.75)}><Plus size={18} /></button>
           <button className="ov" aria-label={t("office.tb.zoomOut")} title={t("office.tb.zoomOut")} onClick={() => scene.current?.zoom(1.33)}><Minus size={18} /></button>

@@ -683,6 +683,7 @@ interface PublicOffice {
     status: "working" | "idle" | "offline";
   }[];
   tools: { claude: "working" | "idle" | "offline"; opencode: "working" | "standby" | "offline" };
+  owner_name: string | null;             // public_office.owner_name (<= 60 chars, no control chars / "<" ">"); null when unset or invalid
   generated_at: ISODate;                 // second precision
 }
 ```
@@ -709,6 +710,7 @@ Example (illustrative names):
       "role": "Lead Developer", "color": "#84CC16", "desk": 2, "seat": null, "figure": null, "status": "idle" }
   ],
   "tools": { "claude": "idle", "opencode": "offline" },
+  "owner_name": null,
   "generated_at": "2026-11-30T00:00:00+00:00"
 }
 ```

@@ -1,7 +1,8 @@
 {
   "$comment": "Default (generic) agent roster, committed. To customize: copy to config/agents.local.json (git-ignored) or point MISSION_CONTROL_V2_AGENTS_CONFIG at your own file. Top-level keys in the local file replace the ones here; missing keys fall back to this file. See README 'Customizing the agent roster'.",
   "locale": "en",
-  "public_office": { "enabled": false, "openclaw": false, "frame_ancestors": [] },
+  "public_office": { "enabled": false, "openclaw": false, "frame_ancestors": [],
+    "$comment": "Optional \"owner_name\": \"Your Name\" (<= 60 chars, no control chars or < >) names the owner in the /live 'How it works' panel; leave it out for the generic 'the owner' wording. See README." },
   "token_monitor": { "mask_account_email": false },
   "cli_engines": [
     { "id": "claude", "name": "Claude Code", "bin": "claude", "builtin": "claude", "account_provider": "anthropic",

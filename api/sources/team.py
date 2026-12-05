@@ -330,6 +330,8 @@ def _cli_engines(raw, palette: list, warnings: list) -> list[dict]:
 
 
 _ORIGIN = re.compile(r"^https://[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(:[0-9]{1,5})?$")
+OWNER_NAME_MAX = 60
+_OWNER_BAD = re.compile(r"[\x00-\x1f\x7f<>]")
 
 
 def _public_office(raw, warnings: list) -> dict:
@@ -338,6 +340,8 @@ def _public_office(raw, warnings: list) -> dict:
     enabled         - `public_office.enabled` (bool), overridden by $MISSION_CONTROL_V2_PUBLIC_OFFICE (1/0)
     openclaw        - also show OpenClaw team agents (name + status only); default false
     frame_ancestors - https origins allowed to embed /live in an iframe (CSP frame-ancestors, besides 'self')
+    owner_name      - optional short owner name shown in the /live "How it works" panel (<= 60 chars after
+                      strip, no control characters, no "<" / ">"); the key is left out when unset or invalid
     """
     out = {"enabled": False, "openclaw": False, "frame_ancestors": []}
     if raw is not None and not isinstance(raw, dict):
@@ -360,6 +364,17 @@ def _public_office(raw, warnings: list) -> dict:
                 out["frame_ancestors"].append(o.strip())
         else:
             warnings.append(f"public_office.frame_ancestors: {str(o)[:60]!r} is not an https origin, ignored")
+    owner = raw.get("owner_name")
+    if owner is not None:
+        s = owner.strip() if isinstance(owner, str) else None
+        if s is None:
+            warnings.append("public_office.owner_name must be a string, ignored")
+        elif len(s) > OWNER_NAME_MAX:
+            warnings.append(f"public_office.owner_name is longer than {OWNER_NAME_MAX} characters, ignored")
+        elif _OWNER_BAD.search(s):
+            warnings.append("public_office.owner_name must not contain control characters or '<' / '>', ignored")
+        elif s:
+            out["owner_name"] = s
     env = config.PUBLIC_OFFICE
     if env in ("1", "true", "yes", "on"):
         out["enabled"] = True

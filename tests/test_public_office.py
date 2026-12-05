@@ -240,5 +240,45 @@ with tempfile.TemporaryDirectory() as d:
     write_cfg(["enabled"])
     check("non-object public_office -> disabled", call("GET", "/api/public/office")[0], 404)
 
+    # 10. optional owner_name (shown in the /live "How it works" panel)
+    def owner_feed(public):
+        write_cfg(public)
+        st, _, body = call("GET", "/api/public/office")
+        data = json.loads(body) if st == 200 else {}
+        return st, data, [w for w in team.load_team()["warnings"] if "owner_name" in w]
+
+    st, data, warns = owner_feed({"enabled": True})
+    check("owner_name unset: 200", st, 200)
+    check("owner_name unset: key present and null", ("owner_name" in data, data.get("owner_name")), (True, None))
+    check("owner_name unset: no warning", warns, [])
+    check("owner_name unset: top-level keys exactly the allowlist", set(data), set(po.TOP_KEYS))
+    check("allowlist: only owner_name added to the top-level keys",
+          set(po.TOP_KEYS), {"locale", "agents", "tools", "engines", "owner_name", "generated_at"})
+
+    st, data, warns = owner_feed({"enabled": True, "owner_name": "  Your Name  "})
+    check("owner_name valid: stripped string", (st, data.get("owner_name")), (200, "Your Name"))
+    check("owner_name valid: no warning", warns, [])
+    check("owner_name valid: top-level keys exactly the allowlist", set(data), set(po.TOP_KEYS))
+    check("owner_name valid: agents keep the exact allowlist",
+          [sorted(a) for a in data["agents"]], [sorted(po.AGENT_KEYS)] * len(data["agents"]))
+    st, data, _ = owner_feed({"enabled": True, "owner_name": "x" * 60})
+    check("owner_name: exactly 60 chars accepted", data.get("owner_name"), "x" * 60)
+    st, data, _ = owner_feed({"enabled": True, "owner_name": " " + "x" * 60 + " "})
+    check("owner_name: 60 chars after strip accepted", data.get("owner_name"), "x" * 60)
+
+    for label, bad in (("61 chars", "x" * 61), ("<script>", "<script>alert(1)</script>"), ("lone >", "A > B"),
+                       ("newline", "Your\nName"), ("NUL", "Your\x00Name"), ("DEL", "Your\x7fName"), ("tab", "Your\tName"),
+                       ("not a string", 42), ("list", ["Your Name"])):
+        st, data, warns = owner_feed({"enabled": True, "owner_name": bad})
+        check(f"owner_name {label}: still 200 (no 500)", st, 200)
+        check(f"owner_name {label}: rejected -> null", data.get("owner_name"), None)
+        check(f"owner_name {label}: warned", len(warns), 1)
+        check(f"owner_name {label}: left out of the parsed settings", "owner_name" in team.load_team()["public_office"], False)
+    st, data, warns = owner_feed({"enabled": True, "owner_name": "   "})
+    check("owner_name blank: null, not an empty string", data.get("owner_name"), None)
+    check("owner_name blank: not in the parsed settings", "owner_name" in team.load_team()["public_office"], False)
+    st, data, _ = owner_feed({"enabled": True, "owner_name": None})
+    check("owner_name null: null", (st, data.get("owner_name")), (200, None))
+
 print(f"\n{checks - failed}/{checks} passed")
 sys.exit(1 if failed else 0)

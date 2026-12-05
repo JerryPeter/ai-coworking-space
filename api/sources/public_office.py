@@ -31,7 +31,7 @@ CACHE_TTL = 5.0
 STATUSES = ("working", "idle", "offline")
 AGENT_KEYS = ("id", "kind", "displayName", "shortName", "role", "color", "desk", "seat", "figure", "status")
 ENGINE_KEYS = ("id", "name", "builtin", "status", "color", "glyph", "shape")
-TOP_KEYS = ("locale", "agents", "tools", "engines", "generated_at")
+TOP_KEYS = ("locale", "agents", "tools", "engines", "owner_name", "generated_at")
 
 # OpenClaw team: fixed desks 5..8 and colors, same as the dashboard's 3D office (src/views/Office.tsx).
 OPENCLAW_ORDER = ("chief", "researcher", "writer", "reviewer")
@@ -100,6 +100,8 @@ def build_public_office(settings: dict | None = None) -> dict:
             "opencode": opc if opc in ("working", "standby") else "offline",
         },
         "engines": pub_engines,
+        # Validated in team._public_office (<= 60 chars, no control chars / "<" ">"); null when unset.
+        "owner_name": settings.get("owner_name") or None,
         "generated_at": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
     }
 

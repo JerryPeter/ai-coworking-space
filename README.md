@@ -160,9 +160,15 @@ Enable it in `config/agents.local.json` (or your `MISSION_CONTROL_V2_AGENTS_CONF
 "public_office": {
   "enabled": true,                                   // default false: /live and the feed return 404
   "openclaw": false,                                 // also show OpenClaw agents (name + status only)
-  "frame_ancestors": ["https://www.example.com"]     // https origins allowed to embed /live in an iframe
+  "frame_ancestors": ["https://www.example.com"],    // https origins allowed to embed /live in an iframe
+  "owner_name": "Your Name"                          // optional, see below
 }
 ```
+
+`owner_name` is optional: a short name (at most 60 characters after trimming, no control characters, no
+`<` or `>`) used to address the owner in the "How it works" panel on `/live` ("Only tasks from the owner,
+Your Name, are carried out here."). It is exposed as `owner_name` in `GET /api/public/office`, or `null`
+when it is left out or invalid (invalid values are reported in `warnings`); the panel then says "the owner".
 
 `MISSION_CONTROL_V2_PUBLIC_OFFICE=1` (or `0`) in `.env` overrides `enabled`. Changes in the config file
 apply on the next request; a change in `.env` needs a server restart. The feed is cached for 5 seconds
