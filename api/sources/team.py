@@ -9,7 +9,7 @@ Resolution order (first match wins):
   3. config/agents.example.json          - the committed, generic default roster
 
 The override is merged onto the example per top-level key ("agents", "fallbackPalette", "workflow", "locale",
-"public_office", "cli_engines", "token_monitor"):
+"public_office", "cli_engines", "cli_discovery", "token_monitor"):
 a key present in the override replaces the example's value; a missing key keeps the example's.
 Every value is validated and normalized here, because the frontend injects colors into CSS and
 renders the strings: invalid entries are dropped and reported in `warnings` (never a 500).
@@ -18,10 +18,12 @@ Profiles that are not in the roster still appear in the UI with an automatic fal
 skips colors already in use, so unknown profiles don't share a color while the palette allows).
 """
 import json
+import os
 import re
 from pathlib import Path
 
 from api import config
+from api.sources import engine_catalog
 
 EXAMPLE_PATH: Path = config.PROJECT_ROOT / "config" / "agents.example.json"
 LOCAL_PATH: Path = config.PROJECT_ROOT / "config" / "agents.local.json"
@@ -33,8 +35,9 @@ TOOL_IDS = ("claude_cli",)      # non-profile ids a Workflow node may reference
 DEFAULT_PALETTE = [{"dark": "#94A3B8", "light": "#475569"}]
 LOCALES = ("en", "id")          # UI languages (src/i18n); keep in sync with LOCALES there
 DEFAULT_LOCALE = "en"
-MERGE_KEYS = ("agents", "fallbackPalette", "workflow", "locale", "public_office", "cli_engines", "token_monitor")
-ENGINE_MAX = 12                 # cli_engines entries kept (3D office has room for this many engine orbs)
+MERGE_KEYS = ("agents", "fallbackPalette", "workflow", "locale", "public_office", "cli_engines", "cli_discovery",
+              "token_monitor")
+ENGINE_MAX = 12                 # engines shown (config + discovered) (3D office has room for this many engine orbs)
 ENGINE_BUILTINS = ("claude", "opencode")   # engines with a dedicated scanner + existing 3D orb
 ENGINE_SHAPES = ("ico", "dodeca", "tetra", "octa", "box", "torus")  # src/office/OfficeScene3D.ts ENGINE_GEOS
 # The only arguments an engine may ever be run with (version probe). Anything else is rejected.
@@ -209,6 +212,7 @@ def load_team() -> dict:
         "workflow": _workflow(merged.get("workflow"), warnings),
         "public_office": _public_office(merged.get("public_office"), warnings),
         "cli_engines": _cli_engines(merged.get("cli_engines"), palette, warnings),
+        "cli_discovery": _cli_discovery(merged.get("cli_discovery"), warnings),
         "token_monitor": _token_monitor(merged.get("token_monitor"), warnings),
         "warnings": warnings,
     }
@@ -246,14 +250,75 @@ def _usage_source(raw, where: str, warnings: list) -> dict | None:
     return {"kind": kind, "path": path}
 
 
-def _cli_engines(raw, palette: list, warnings: list) -> list[dict]:
-    """Installed CLI coding engines shown as agents (api/sources/engines.py does the detection).
+def _engine(e: dict, binv: str, where: str, palette: list, warnings: list, builtins: set) -> dict:
+    """One validated engine record (shared by `cli_engines` entries and the built-in catalog)."""
+    eid = e["id"]
+    builtin = e.get("builtin")
+    if builtin is not None and (builtin not in ENGINE_BUILTINS or builtin in builtins):
+        warnings.append(f"{where}: builtin must be one of {list(ENGINE_BUILTINS)} "
+                        "and used once, treated as a generic engine")
+        builtin = None
+    if builtin:
+        builtins.add(builtin)
+    vargs = e.get("version_args", ["--version"])
+    if not (isinstance(vargs, list) and len(vargs) == 1 and all(a in ENGINE_VERSION_ARGS for a in vargs)):
+        warnings.append(f"{where}: version_args may only use {list(ENGINE_VERSION_ARGS)}, "
+                        "using [\"--version\"]")
+        vargs = ["--version"]
+    color = e.get("color")
+    if isinstance(color, str) and _HEX.match(color):
+        color = {"dark": color, "light": color}
+    col = _color(color)
+    if color is not None and col is None:
+        warnings.append(f"{where}: color must be #RRGGBB or {{dark, light}}, using fallback palette")
+    if col is None:
+        col = dict(palette[fallback_index("engine:" + eid, len(palette))])
+    shape = e.get("shape")
+    if shape is not None and shape not in ENGINE_SHAPES:
+        warnings.append(f"{where}: shape must be one of {list(ENGINE_SHAPES)}, using \"ico\"")
+        shape = None
+    name = _text(e.get("name"), 60) or eid
+    glyph = _text(e.get("glyph"), 4) or "".join(w[0] for w in name.split()[:3]).upper()
+    match = _str_list(e.get("process_match"), 8, 120)
+    if not match:
+        match = [Path(binv).name]
+    rec = {
+        "id": eid, "name": name, "bin": binv, "version_args": list(vargs),
+        "process_match": match, "process_ignore": _str_list(e.get("process_ignore"), 16, 60) or [],
+        "builtin": builtin, "color": col, "glyph": glyph, "shape": shape or "ico",
+    }
+    us = _usage_source(e.get("usage_source"), where, warnings)
+    if us:
+        rec["usage_source"] = us
+    # Account/provider whose limits this engine spends (Token Monitor "account limits"). Optional:
+    # builtin "opencode" falls back to OpenCode's recently used provider; account_usage=false marks a
+    # provider `hermes usage` can't report (shown as "limit not available" without a call).
+    ap = e.get("account_provider")
+    if ap is not None and not (isinstance(ap, str) and _PROVIDER.match(ap)):
+        warnings.append(f"{where}: account_provider must be a provider id, ignored")
+        ap = None
+    if ap:
+        rec["account_provider"] = ap
+        rec["account_usage"] = e.get("account_usage") is not False
+    return rec
+
+
+def _cli_engines(raw, palette: list, warnings: list, catalog=None) -> list[dict]:
+    """Optional `cli_engines` config: overrides, pins and hides on top of the built-in catalog
+    (api/sources/engine_catalog.py); api/sources/engines.py discovers and detects.
 
     Each entry: id, name, bin (command on PATH, absolute path or ~/path), version_args (allowlisted
     flags only, default ["--version"]), process_match (program basenames, or path substrings when they
     contain "/"), process_ignore (args that make a process not count), builtin ("claude" | "opencode":
     status from the existing scanner, existing 3D orb), color ({dark, light} or "#RRGGBB"), glyph
-    (1-4 chars), shape (3D orb geometry). Invalid entries are dropped with a warning."""
+    (1-4 chars), shape (3D orb geometry), hidden (bool). Invalid entries are dropped with a warning.
+
+    id of a catalog engine: merged over the catalog entry (config wins per field). Without `bin` it is an
+    override (pinned=False: shown only when discovery finds the CLI); with `bin` it is pinned (always shown,
+    offline when not installed). Other ids need `bin` and are always pinned. `"hidden": true` -> record
+    {"id", "hidden": True} only: never shown and excluded from discovery, `bin` not required.
+    Records carry origin="config", pinned, hidden and bins (catalog candidates, [] for other ids).
+    ENGINE_MAX applies to the entries that are not hidden."""
     if raw is None:
         return []
     if not isinstance(raw, list):
@@ -262,70 +327,94 @@ def _cli_engines(raw, palette: list, warnings: list) -> list[dict]:
     out: list[dict] = []
     seen: set = set()
     builtins: set = set()
+    shown = 0
     for i, e in enumerate(raw):
         if not isinstance(e, dict) or not isinstance(e.get("id"), str) or not _ID.match(e["id"]):
             warnings.append(f"cli_engines[{i}]: missing or invalid id, entry ignored")
             continue
         eid = e["id"]
+        where = f"cli_engines[{i}] ({eid})"
         if eid in seen:
             warnings.append(f"cli_engines[{i}]: duplicate id {eid!r}, entry ignored")
             continue
-        binv = _text(e.get("bin"), 300)
-        if not binv or "\0" in binv:
-            warnings.append(f"cli_engines[{i}] ({eid}): bin is required, entry ignored")
+        hidden = e.get("hidden")
+        if hidden is not None and not isinstance(hidden, bool):
+            warnings.append(f"{where}: hidden must be true/false, ignored")
+            hidden = False
+        if hidden:
+            out.append({"id": eid, "hidden": True})
+            seen.add(eid)
             continue
-        if len(out) >= ENGINE_MAX:
+        cat = engine_catalog.get(eid, catalog)
+        binv = _text(e.get("bin"), 300)
+        if binv and "\0" in binv:
+            binv = None
+        if not binv and e.get("bin") is not None and cat:
+            warnings.append(f"{where}: bin must be a command or path, using discovery")
+        if not binv and not cat:
+            warnings.append(f"{where}: bin is required, entry ignored")
+            continue
+        if shown >= ENGINE_MAX:
             warnings.append(f"cli_engines: more than {ENGINE_MAX} engines, {eid!r} and later ignored")
             break
-        builtin = e.get("builtin")
-        if builtin is not None and (builtin not in ENGINE_BUILTINS or builtin in builtins):
-            warnings.append(f"cli_engines[{i}] ({eid}): builtin must be one of {list(ENGINE_BUILTINS)} "
-                            "and used once, treated as a generic engine")
-            builtin = None
-        if builtin:
-            builtins.add(builtin)
-        vargs = e.get("version_args", ["--version"])
-        if not (isinstance(vargs, list) and len(vargs) == 1 and all(a in ENGINE_VERSION_ARGS for a in vargs)):
-            warnings.append(f"cli_engines[{i}] ({eid}): version_args may only use {list(ENGINE_VERSION_ARGS)}, "
-                            "using [\"--version\"]")
-            vargs = ["--version"]
-        color = e.get("color")
-        if isinstance(color, str) and _HEX.match(color):
-            color = {"dark": color, "light": color}
-        col = _color(color)
-        if color is not None and col is None:
-            warnings.append(f"cli_engines[{i}] ({eid}): color must be #RRGGBB or {{dark, light}}, using fallback palette")
-        if col is None:
-            col = dict(palette[fallback_index("engine:" + eid, len(palette))])
-        shape = e.get("shape")
-        if shape is not None and shape not in ENGINE_SHAPES:
-            warnings.append(f"cli_engines[{i}] ({eid}): shape must be one of {list(ENGINE_SHAPES)}, using \"ico\"")
-            shape = None
-        name = _text(e.get("name"), 60) or eid
-        glyph = _text(e.get("glyph"), 4) or "".join(w[0] for w in name.split()[:3]).upper()
-        match = _str_list(e.get("process_match"), 8, 120)
-        if not match:
-            match = [Path(binv).name]
-        rec = {
-            "id": eid, "name": name, "bin": binv, "version_args": list(vargs),
-            "process_match": match, "process_ignore": _str_list(e.get("process_ignore"), 16, 60) or [],
-            "builtin": builtin, "color": col, "glyph": glyph, "shape": shape or "ico",
-        }
-        us = _usage_source(e.get("usage_source"), f"cli_engines[{i}] ({eid})", warnings)
-        if us:
-            rec["usage_source"] = us
-        # Account/provider whose limits this engine spends (Token Monitor "account limits"). Optional:
-        # builtin "opencode" falls back to OpenCode's recently used provider; account_usage=false marks a
-        # provider `hermes usage` can't report (shown as "limit not available" without a call).
-        ap = e.get("account_provider")
-        if ap is not None and not (isinstance(ap, str) and _PROVIDER.match(ap)):
-            warnings.append(f"cli_engines[{i}] ({eid}): account_provider must be a provider id, ignored")
-            ap = None
-        if ap:
-            rec["account_provider"] = ap
-            rec["account_usage"] = e.get("account_usage") is not False
+        merged = {**cat, **{k: v for k, v in e.items() if k != "bins"}} if cat else e
+        rec = _engine(merged, binv or cat["bins"][0], where, palette, warnings, builtins)
+        rec.update(origin="config", pinned=bool(binv), hidden=False, bins=list(cat["bins"]) if cat else [])
         out.append(rec)
         seen.add(eid)
+        shown += 1
+    return out
+
+
+def catalog_engines(catalog=None, warnings: list | None = None) -> list[dict]:
+    """Validated records of every built-in catalog entry (origin="catalog", bin = first candidate command).
+    Pure: no filesystem access (catalog entries carry no usage_source path)."""
+    warnings = [] if warnings is None else warnings
+    builtins: set = set()
+    out = []
+    for e in (engine_catalog.CATALOG if catalog is None else catalog):
+        rec = _engine(e, e["bins"][0], f"catalog ({e['id']})", DEFAULT_PALETTE, warnings, builtins)
+        rec.update(origin="catalog", pinned=False, hidden=False, bins=list(e["bins"]))
+        out.append(rec)
+    return out
+
+
+DISCOVERY_DIRS_MAX = 8
+
+
+def _cli_discovery(raw, warnings: list) -> dict:
+    """`cli_discovery`: {"enabled": bool (default true), "extra_dirs": [str]}. Syntax only (no filesystem
+    access: load_team runs on every request); engines.safe_dir() checks the dirs at discovery time.
+    extra_dirs: "/..." or "~/..." (<= 200 chars, no NUL), max DISCOVERY_DIRS_MAX, expanduser + normpath,
+    duplicates dropped; invalid entries dropped with a warning."""
+    out = {"enabled": True, "extra_dirs": []}
+    if raw is None:
+        return out
+    if not isinstance(raw, dict):
+        warnings.append("cli_discovery must be an object, ignored")
+        return out
+    val = raw.get("enabled")
+    if isinstance(val, bool):
+        out["enabled"] = val
+    elif val is not None:
+        warnings.append("cli_discovery.enabled must be true/false, using true")
+    dirs = raw.get("extra_dirs")
+    if dirs is not None and not isinstance(dirs, list):
+        warnings.append("cli_discovery.extra_dirs must be a list of directories, ignored")
+        dirs = None
+    for d in dirs or []:
+        if not (isinstance(d, str) and 0 < len(d) <= 200 and "\0" not in d
+                and (d.startswith("/") or d.startswith("~/"))):
+            warnings.append(f"cli_discovery.extra_dirs: {str(d)[:60]!r} must start with \"/\" or \"~/\" "
+                            "(max 200 chars), ignored")
+            continue
+        norm = os.path.normpath(os.path.expanduser(d))
+        if norm in out["extra_dirs"]:
+            continue
+        if len(out["extra_dirs"]) >= DISCOVERY_DIRS_MAX:
+            warnings.append(f"cli_discovery.extra_dirs: more than {DISCOVERY_DIRS_MAX} dirs, {d[:60]!r} ignored")
+            continue
+        out["extra_dirs"].append(norm)
     return out
 
 

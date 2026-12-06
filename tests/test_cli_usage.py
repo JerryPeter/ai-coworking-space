@@ -139,8 +139,8 @@ def build_home(home: Path) -> None:
         "gateway": {"auth": {"token": "SENTINEL_OC"}}, "meta": {"lastTouchedVersion": "2026.1.1"}}))
 
 
-EXAMPLE = json.loads((Path(__file__).resolve().parent.parent / "config" / "agents.example.json").read_text())
-CONFIGS = team._cli_engines(EXAMPLE["cli_engines"], [{"dark": "#000000", "light": "#000000"}], [])
+# The four engines the example roster used to list statically, now from the built-in catalog.
+CONFIGS = team.catalog_engines()[:4]
 
 
 def card(res: dict, eid: str) -> dict:
@@ -161,9 +161,8 @@ def run(days=30, home=HOME):
 # ---------------------------------------------------------------- aggregates
 check("mask_email", cli_usage.mask_email("alice@example.com"), "a***@example.com")
 check("mask_email: junk", (cli_usage.mask_email("nope"), cli_usage.mask_email(None)), (None, None))
-check("config: example usage_source", [c.get("usage_source") for c in CONFIGS],
-      [None, None, {"kind": "antigravity", "path": "~/.gemini/antigravity-cli"},
-       {"kind": "commandcode", "path": "~/.commandcode/projects"}])
+check("config: catalog usage_source (no path = the kind's default)", [c.get("usage_source") for c in CONFIGS],
+      [None, None, {"kind": "antigravity", "path": None}, {"kind": "commandcode", "path": None}])
 cli_usage.clear_cache()
 res = run()
 c = card(res, "claude")

@@ -474,7 +474,7 @@ desk/seat/figure and the Workflow diagram. Not Hermes data: the roster is read f
 3. `config/agents.example.json` (committed generic roster)
 
 An override replaces the example per top-level key (`agents`, `fallbackPalette`, `workflow`, `locale`,
-`public_office`); missing
+`public_office`, `cli_engines`, `cli_discovery`, `token_monitor`); missing
 keys keep the example's value. Invalid entries are dropped and listed in `warnings` (never a 5xx); an
 unreadable override falls back to the example (`source: "example"` + a warning).
 
@@ -498,6 +498,8 @@ interface TeamResponse {
     delegation: { headers: [string, string] | null; rows: [string, string][] };
   };
   public_office: { enabled: boolean; openclaw: boolean; frame_ancestors: string[] };  // §12d
+  cli_engines: object[];               // validated optional overrides (§12a); NOT the final engine list
+  cli_discovery: { enabled: boolean; extra_dirs: string[] };   // §12a
   warnings: string[];
   fallbacks: Record<ProfileName, { dark: string; light: string }>;  // existing profiles not in `agents`
   source_note: string;
@@ -516,6 +518,46 @@ the plain hash for a profile that appears before the next `/api/team` load).
 "env"`), else the top-level `"locale"` of the merged config (`"config"`), else `"en"` (`"default"`).
 Unsupported values fall back to `"en"` with a warning. The frontend applies it before rendering; a
 per-browser choice from the language button in the top bar (localStorage `mc.locale`) takes precedence.
+
+## 12a. `GET /api/engines`
+
+Auth: yes. CLI coding engines shown as agents. Which engines: the built-in catalog
+(`api/sources/engine_catalog.py`) of known CLI coding agents that discovery finds on this host, plus the
+optional `cli_engines` config entries (override / pin / hide, see README "CLI engines (auto-discovery)").
+Discovery looks up catalog command names with `shutil.which` on `PATH` + `~/.local/bin` +
+`~/.npm-global/bin` + `cli_discovery.extra_dirs`, skipping unsafe dirs; it never executes anything and is
+cached for 10 min (refreshed at once when a discovery dir's mtime changes). The only execution is the
+version probe `<bin> --version` (cached 10 min). Max 12 engines.
+
+```ts
+interface EnginesResponse {
+  engines: {
+    id: string; name: string; kind: "cli_engine";
+    builtin: null | "claude" | "opencode";
+    origin: "config" | "catalog";        // config = cli_engines entry, catalog = discovered catalog engine
+    installed: boolean; version: string | null;
+    status: "working" | "idle" | "offline" | "unknown";
+    detail: string | null; detail_code: string;
+    process_count: number; pids: number[];
+    bin_path: string | null;             // absolute path (authenticated endpoint only)
+    color: { dark: string; light: string }; glyph: string;
+    shape: "ico" | "dodeca" | "tetra" | "octa" | "box" | "torus";
+  }[];                                   // config entries first (config order), then discovered ones (catalog order)
+  count: number;
+  discovery: {
+    enabled: boolean;                    // cli_discovery.enabled
+    cached_at: ISODate | null;           // when the cached discovery ran; null = no discovery yet
+    found: string[];                     // catalog ids found (sorted)
+    skipped: { dir: string; reason: "relative" | "missing" | "not_dir" | "world_writable" | "insecure_parent" }[];
+  };
+  source: string;
+}
+```
+
+Order of `engines`: `cli_engines` entries that are pinned (have a `bin`, always listed, `offline` when not
+installed) or overrides (catalog id without `bin`, listed only when discovered), then discovered catalog
+engines not listed by config. Over 12: config entries are kept first, then discovered engines with a live
+process, then catalog order. `hidden: true` entries never appear and are not looked up.
 
 ## 12b. `GET /api/usage/summary`, `GET /api/usage/limits`
 
@@ -561,7 +603,7 @@ first build of a server run (at most 25 s, then an empty `refreshing: true` answ
 
 Accounts = providers with a Hermes credential (`hermes auth list`) + providers referenced by configuration:
 each profile's `config.yaml` (`model.provider` = primary, `fallback_providers[].provider` = fallback),
-`cli_engines[].account_provider` (builtin OpenCode falls back to its recently used provider) and OpenClaw's
+the `account_provider` of each engine in the registry (§12a; builtin OpenCode falls back to its recently used provider) and OpenClaw's
 default model (`provider/model`). Limits come from `hermes usage --provider <id> --json` (argv list, no shell,
 allowlisted env, own process group, 20 s timeout, max 3 in parallel); engines with `account_usage: false`
 are not queried. Account name: `~/.claude.json` `oauthAccount.{emailAddress, organizationName, billingType}`
@@ -580,8 +622,9 @@ Hence the 30-minute TTL: with the dashboard open all day that is at most 48 auto
 120 s), plus manual refreshes (at most 12 per hour). Whether `/usage` counts against the Antigravity model quota is
 not verified. The Token Monitor's own model detection (`GET /api/usage/cli`, Antigravity card) skips logs that
 contain `Print mode: running slash command /usage` and the small log started up to 10 s before each of them, so
-these runs never hide the model really in use. To stop the runs completely set `"account_usage": false` on the
-Antigravity entry of `cli_engines` (the card then shows "limit not available").
+these runs never hide the model really in use. To stop the runs completely set `"account_usage": false` on an
+`antigravity` override entry in `cli_engines`, e.g. `{ "id": "antigravity", "account_usage": false }` (the card then
+shows "limit not available").
 
 ```ts
 interface UsageAccounts {
@@ -683,6 +726,12 @@ interface PublicOffice {
     status: "working" | "idle" | "offline";
   }[];
   tools: { claude: "working" | "idle" | "offline"; opencode: "working" | "standby" | "offline" };
+  engines: {                             // CLI engines (§12a), no path, no pid, no version, no origin
+    id: string;                          // opaque "a-" + 12 hex (HMAC of the engine id)
+    name: string; builtin: null | "claude" | "opencode";
+    status: "working" | "idle" | "offline";
+    color: string; glyph: string; shape: string;
+  }[];
   owner_name: string | null;             // public_office.owner_name (<= 60 chars, no control chars / "<" ">"); null when unset or invalid
   generated_at: ISODate;                 // second precision
 }
@@ -693,7 +742,10 @@ interface PublicOffice {
 - **Status:** `working` = office state `working` or `reviewing`; `idle` = `idle`; `offline` = `offline` or
   `unknown`. OpenClaw: running → `working`, gateway up → `idle`, else `offline`. Tool `unknown` → `offline`.
 - **Never included:** task titles/ids, reasons, sessions, memory, models, token usage, cron, paths, pids,
-  command lines, activity timestamps.
+  command lines, activity timestamps, engine versions.
+- **Engines:** pinned `cli_engines` entries plus the engines of the **last cached** discovery (§12a).
+  Building this feed never triggers discovery (no PATH lookup) and never runs an engine; before the first
+  authenticated discovery (Agents page, Token Monitor) only pinned entries appear.
 - **Caching / limits:** computed at most once per 5 s server-side; `Cache-Control: public, max-age=5`.
   60 requests per 60 s per client IP → **429** with `Retry-After`. Behind a reverse proxy on the same
   host the client IP is taken from `X-Real-IP` (then `X-Forwarded-For`) only when the peer is loopback.

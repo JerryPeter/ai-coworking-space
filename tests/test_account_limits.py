@@ -279,8 +279,8 @@ check("config: token_monitor default", team._token_monitor(None, w), {"mask_acco
 check("config: mask true", team._token_monitor({"mask_account_email": True}, w), {"mask_account_email": True})
 check("config: non-bool -> false + warning", (team._token_monitor({"mask_account_email": "yes"}, w), len(w)),
       ({"mask_account_email": False}, 1))
-check("config: example roster maps engines to accounts",
-      {e["id"]: e.get("account_provider") for e in team.load_team()["cli_engines"]}.get("claude"), "anthropic")
+check("config: catalog maps engines to accounts",
+      {e["id"]: e.get("account_provider") for e in team.catalog_engines()}.get("claude"), "anthropic")
 w = []
 eng = team._cli_engines([{"id": "x", "bin": "x", "account_provider": "Bad Provider!"}], team.DEFAULT_PALETTE, w)
 check("config: invalid account_provider ignored with warning", ("account_provider" in eng[0], len(w)), (False, 1))

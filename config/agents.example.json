@@ -4,21 +4,10 @@
   "public_office": { "enabled": false, "openclaw": false, "frame_ancestors": [],
     "$comment": "Optional \"owner_name\": \"Your Name\" (<= 60 chars, no control chars or < >) names the owner in the /live 'How it works' panel; leave it out for the generic 'the owner' wording. See README." },
   "token_monitor": { "mask_account_email": false },
-  "cli_engines": [
-    { "id": "claude", "name": "Claude Code", "bin": "claude", "builtin": "claude", "account_provider": "anthropic",
-      "color": { "dark": "#F97316", "light": "#C2410C" }, "glyph": "CC", "shape": "octa" },
-    { "id": "opencode", "name": "OpenCode", "bin": "opencode", "builtin": "opencode",
-      "color": { "dark": "#14B8A6", "light": "#0F766E" }, "glyph": "OPC", "shape": "ico" },
-    { "id": "antigravity", "name": "Antigravity CLI", "bin": "agy", "process_match": ["agy"],
-      "account_provider": "antigravity-oauth",
-      "color": { "dark": "#6366F1", "light": "#4338CA" }, "glyph": "AG", "shape": "dodeca",
-      "usage_source": { "kind": "antigravity", "path": "~/.gemini/antigravity-cli" } },
-    { "id": "commandcode", "name": "Command Code", "bin": "commandcode",
-      "process_match": ["commandcode", "command-code", "cmdc", "node_modules/command-code/"],
-      "account_provider": "commandcode", "account_usage": false,
-      "color": { "dark": "#D946EF", "light": "#A21CAF" }, "glyph": "CMD", "shape": "torus",
-      "usage_source": { "kind": "commandcode", "path": "~/.commandcode/projects" } }
-  ],
+  "cli_discovery": { "enabled": true, "extra_dirs": [],
+    "$comment": "CLI coding agents come from the built-in catalog (api/sources/engine_catalog.py) and show up when their command is found on PATH, ~/.local/bin, ~/.npm-global/bin or one of extra_dirs (absolute or ~/ paths, max 8). enabled=false: only cli_engines entries. See README 'CLI engines (auto-discovery)'." },
+  "cli_engines": [],
+  "$comment_cli_engines": "Optional, per entry: same id as a catalog engine and no bin = override (merged over the catalog entry, shown only when installed), e.g. { \"id\": \"codex\", \"name\": \"Codex\", \"color\": \"#10B981\" }; with bin = pinned (always shown, offline when missing), e.g. { \"id\": \"gemini\", \"bin\": \"~/tools/bin/gemini\" }; any other id needs bin, e.g. { \"id\": \"mycli\", \"name\": \"My CLI\", \"bin\": \"mycli\" }; { \"id\": \"amp\", \"hidden\": true } never shows that engine.",
   "agents": [
     {
       "id": "default", "displayName": "Coordinator", "shortName": "Coordinator", "role": "Lead Agent / Coordinator",

@@ -3,7 +3,7 @@
 Served WITHOUT auth, so the payload is built as a brand-new dict from an explicit allowlist; nothing is
 copied wholesale from the authenticated feeds. Per agent only:
   id (opaque HMAC, not the profile name), kind, displayName, shortName, role, color, desk, seat, figure, status
-plus the coarse state of the two tool orbs, the configured CLI engines (opaque id, name, builtin, status,
+plus the coarse state of the two tool orbs, the CLI engines (last cached discovery + pinned config) (opaque id, name, builtin, status,
 color, glyph, shape) and generated_at. Never: tasks, sessions, memory, models, tokens,
 paths, pids, cmdlines, reasons, timestamps of activity, engine versions (fingerprinting; they stay on the
 authenticated GET /api/engines). Building this feed never executes an engine (no version probe).
@@ -87,11 +87,14 @@ def build_public_office(settings: dict | None = None) -> dict:
             agents.append(_agent("openclaw", n, label, label, "OpenClaw", color, desk, None, None, st))
     claude = claude_tool.scan_claude_tool()["state"]
     opc = opencode.scan_opencode()["state"]
+    # Cached discovery only (refresh=False: no PATH scan from the public request path) and no version
+    # probe (probe=False): building this feed never runs an engine.
+    detected = engines.detect(engines.registry(roster, refresh=False), probe=False)
     pub_engines = [{
         "id": public_id("engine", e["id"]), "name": e["name"][:40], "builtin": e["builtin"],
         "status": e["status"] if e["status"] in STATUSES else "offline",
         "color": e["color"]["dark"], "glyph": e["glyph"], "shape": e["shape"],
-    } for e in engines.detect(roster["cli_engines"], probe=False)]   # no version, never runs an engine
+    } for e in detected]
     return {
         "locale": roster["locale"],
         "agents": agents,

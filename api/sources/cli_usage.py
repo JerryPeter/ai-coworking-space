@@ -680,9 +680,9 @@ _ENGINE_ERRORS = (OSError, sqlite3.Error, ValueError, KeyError, TypeError, Arith
 
 def get_cli_usage(days: int = 30, *, home=None, configs=None, proc_root=None) -> dict:
     """Aggregated local token usage of the configured CLI engines over the last `days` local days."""
-    from api.sources import engines, team   # lazy: engines imports team/usage scanners
+    from api.sources import engines   # lazy: engines imports team/usage scanners
     home = Path(home) if home is not None else Path.home()
-    configs = team.load_team()["cli_engines"] if configs is None else configs
+    configs = engines.registry() if configs is None else configs
     days = max(1, min(365, int(days)))
     today = dt.date.today()
     dates = [(today - dt.timedelta(days=days - 1 - i)).isoformat() for i in range(days)]

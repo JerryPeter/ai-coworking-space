@@ -25,7 +25,8 @@ export interface Tool {
 }
 export interface ToolsResponse { tools: Tool[]; source: string }
 
-// CLI engines (config `cli_engines`). `builtin` engines keep their legacy scanner/scene id.
+// CLI engines (built-in catalog + PATH discovery + optional config `cli_engines`). `builtin` engines keep their
+// legacy scanner/scene id.
 export type EngineStatus = "working" | "idle" | "offline" | "unknown";
 export type EngineShape = "ico" | "dodeca" | "tetra" | "octa" | "box" | "torus";
 /** Machine-readable scan detail (api/sources/engines.py `_scan`); the UI localizes it (lib/derive engineDetail). */
@@ -50,8 +51,22 @@ export interface CliEngine {
   color: { dark: string; light: string };
   glyph: string;
   shape: EngineShape;
+  /** "config" = from cli_engines, "catalog" = discovered built-in catalog engine. Absent on older backends. */
+  origin?: "config" | "catalog";
 }
-export interface EnginesResponse { engines: CliEngine[]; count: number; source: string }
+export interface EngineDiscoveryInfo {
+  enabled: boolean;
+  cached_at: string | null;
+  found: string[];
+  skipped: { dir: string; reason: string }[];
+}
+export interface EnginesResponse {
+  engines: CliEngine[];
+  count: number;
+  source: string;
+  /** Absent on older backends. */
+  discovery?: EngineDiscoveryInfo;
+}
 
 export interface OfficeAgent {
   name: string;

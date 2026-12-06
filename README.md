@@ -37,8 +37,8 @@ skills. Each Hermes profile shows up as one agent automatically.
 | **3D Office** | A multi-floor Three.js office: agents sit at their desks, meet, or take a break according to their real state |
 
 Optional integrations are detected automatically: Claude Code CLI and OpenCode (live process
-presence) and OpenClaw agents (allowlisted, read-only fields). If they are not installed,
-they simply show as unavailable.
+presence), other CLI coding agents (see [CLI engines (auto-discovery)](#cli-engines-auto-discovery)) and
+OpenClaw agents (allowlisted, read-only fields). If they are not installed, they simply show as unavailable.
 
 ### Screenshots
 
@@ -136,10 +136,61 @@ Each entry in `agents` maps one Hermes profile name (`id`) to its look:
 - `public_office`: the optional public, read-only 3D office page. Off by default. See
   [Public 3D office page](#public-3d-office-page-live).
 
-Top-level keys you leave out (`agents`, `fallbackPalette`, `workflow`, `locale`, `public_office`) are taken from the
+- `cli_engines`, `cli_discovery`: optional CLI engine overrides. See [CLI engines (auto-discovery)](#cli-engines-auto-discovery).
+
+Top-level keys you leave out (`agents`, `fallbackPalette`, `workflow`, `locale`, `public_office`, `cli_engines`,
+`cli_discovery`, `token_monitor`) are taken from the
 example file. Invalid values are skipped and reported in the `warnings` field of `/api/team`
 (and in the browser console). Profiles that are not listed still appear everywhere, using the
 profile name, a color from `fallbackPalette` and a generic avatar.
+
+## CLI engines (auto-discovery)
+
+CLI coding agents installed on the host where the API runs show up on the Agents page and as orbs in the
+3D office without any configuration. A built-in catalog (`api/sources/engine_catalog.py`) names the known
+agents and their commands: Claude Code (`claude`), OpenCode (`opencode`), Antigravity CLI (`agy`),
+Command Code (`commandcode` / `command-code`), Codex CLI (`codex`), Gemini CLI (`gemini`), Cursor CLI
+(`cursor-agent`), Aider (`aider`), Goose (`goose`), Qwen Code (`qwen`), Amp (`amp`), Crush (`crush`),
+Kiro CLI (`kiro-cli`) and GitHub Copilot CLI (`copilot`). Generic aliases (`agent`, `cmd`, `kiro`) are
+deliberately not looked up, because unrelated programs use those names.
+
+Where it looks: the API's `PATH`, `~/.local/bin`, `~/.npm-global/bin` and the optional
+`cli_discovery.extra_dirs`. The first candidate command found wins. At most 12 engines are shown
+(configured ones first, then engines that are running, then catalog order). The result is cached for
+10 minutes; installing or removing a CLI changes its directory's modification time, which refreshes the
+cache at once.
+
+Everything is optional, in `config/agents.local.json`:
+
+```jsonc
+"cli_discovery": { "enabled": true, "extra_dirs": ["~/tools/bin", "/opt/agents/bin"] },  // max 8 dirs
+"cli_engines": [
+  { "id": "codex", "name": "Codex", "color": "#10B981" },        // override: catalog id, no bin -> shown only when installed
+  { "id": "gemini", "bin": "~/tools/gemini/bin/gemini" },        // pinned: catalog id + bin -> always shown (offline if missing)
+  { "id": "mycli", "name": "My CLI", "bin": "mycli",             // not in the catalog: bin required, always shown
+    "process_match": ["mycli"], "glyph": "MY", "shape": "box" },
+  { "id": "amp", "hidden": true }                                // never shown, not looked up
+]
+```
+
+An entry with a catalog id is merged over the catalog entry, field by field (`name`, `color`, `glyph`,
+`shape`, `process_match`, `account_provider`, `usage_source`, ...). `version_args` may only be
+`["--version"]`. With `"enabled": false` only the `cli_engines` entries are shown (as before
+auto-discovery). `GET /api/engines` reports where each engine came from (`origin`) and which
+directories discovery skipped and why (`discovery.skipped`).
+
+Security notes:
+
+- No shell and no directory walk: only `shutil.which` on the directories above, `stat` and `realpath`.
+  Discovery never runs anything.
+- Directories that anyone can write to, directories under a parent that anyone can write to (without
+  the sticky bit), relative `PATH` entries and binaries that anyone can write to are skipped. A
+  symlinked directory is judged by its target.
+- The only command ever run is `<engine> --version` (authenticated `GET /api/engines` only), with no
+  shell, an allowlisted environment, a timeout and a capped output.
+- The public `/live` feed never triggers discovery or runs an engine: it reads the last cached result
+  (so engines appear there after the dashboard has loaded the Agents page or Token Monitor once).
+- The catalog only names commands; it never stores paths. Engine config files and credentials are never read.
 
 ## Public 3D office page (`/live`)
 
@@ -402,6 +453,9 @@ NODE_OPTIONS=--max-old-space-size=512 npm run build
 - The backend is read-only by design, but the dashboard does display agent memory files,
   session titles and task names. Treat the UI as being as sensitive as `~/.hermes` itself.
 - OpenClaw data can contain secrets; only an allowlist of fields is read from it.
+- CLI engine discovery only looks up known command names on `PATH` and the configured directories,
+  skips world-writable locations and never executes anything; see
+  [CLI engines (auto-discovery)](#cli-engines-auto-discovery).
 - The public `/live` page is off by default. When enabled it exposes agent names, roles and a coarse
   status to anyone who can reach it; decide whether that is acceptable before publishing it.
 

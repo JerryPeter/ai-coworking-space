@@ -154,10 +154,11 @@ check("config: not a list -> []", team._cli_engines({"x": 1}, pal, []), [])
 check("config: max engines", len(team._cli_engines([{"id": f"e{i}", "bin": "x"} for i in range(20)], pal, [])),
       team.ENGINE_MAX)
 example = json.loads((Path(team.EXAMPLE_PATH)).read_text())
-check("example config has generic cli_engines", [e["id"] for e in example.get("cli_engines", [])][:2],
-      ["claude", "opencode"])
-check("example config uses bare command names (no local paths)",
-      all("/" not in e["bin"] for e in example.get("cli_engines", [])), True)
+check("example config: no static engine list (catalog + discovery decide)",
+      (example.get("cli_engines"), example.get("cli_discovery", {}).get("enabled")), ([], True))
+check("catalog: generic engines first", [e["id"] for e in team.catalog_engines()][:2], ["claude", "opencode"])
+check("catalog uses bare command names (no local paths)",
+      all("/" not in b for e in team.catalog_engines() for b in e["bins"]), True)
 check("load_team exposes cli_engines", isinstance(team.load_team()["cli_engines"], list), True)
 
 # ---------------------------------------------------------------- process matching
@@ -235,7 +236,7 @@ with tempfile.TemporaryDirectory() as d:
           ("idle", [300]))
     check("detect: record keys", set(res["fast"]), {"id", "name", "kind", "builtin", "installed", "version", "status",
                                                      "detail", "detail_code", "process_count", "pids", "bin_path",
-                                                     "color", "glyph", "shape"})
+                                                     "color", "glyph", "shape", "origin"})
     check("detect: detail_code per state",
           [res[k]["detail_code"] for k in ("fast", "slow", "missing", "claude", "opencode")],
           ["working", "idle", "not_installed", "claude_working", "opencode_standby"])

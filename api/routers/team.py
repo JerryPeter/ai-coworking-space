@@ -23,11 +23,13 @@ def get_team() -> dict:
 
 @router.get("/engines")
 def get_engines() -> dict:
-    """Installed CLI coding engines shown as agents (config `cli_engines`). See sources/engines.py."""
+    """Installed CLI coding engines shown as agents (built-in catalog + discovery + optional config
+    `cli_engines`). See sources/engines.py."""
     items = engines.engines()
     return {
         "engines": items,
         "count": len(items),
-        "source": "agents config `cli_engines`; install = executable bin, version = `<bin> --version` "
-                  "(cached 10 min), status = read-only /proc/*/cmdline scan",
+        "discovery": engines.discovery_info(),
+        "source": "built-in catalog + PATH discovery + optional cli_engines config; install = executable bin, "
+                  "version = `<bin> --version` (cached 10 min), status = read-only /proc/*/cmdline scan",
     }

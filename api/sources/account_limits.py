@@ -2,7 +2,7 @@
 
 Which accounts: providers that hold a Hermes credential (`hermes auth list`) plus providers referenced by
 configuration - each Hermes profile's config.yaml (`model.provider` = primary, `fallback_providers[].provider`
-= fallback), the CLI engine registry (`cli_engines[].account_provider`; builtin OpenCode falls back to its
+= fallback), the CLI engine registry (`account_provider` of each registered engine, see engines.registry(); builtin OpenCode falls back to its
 recently used provider in ~/.local/state/opencode/model.json) and OpenClaw's default model ("provider/model").
 
 Limits: `hermes usage --provider <id> --json`, run as an argv list (no shell) with an allowlisted
@@ -508,11 +508,11 @@ def _account_status(snap: dict) -> str:
 
 def build_accounts(*, home: Path | None = None, engines_cfg: list | None = None, mask: bool | None = None,
                    profiles: list | None = None, profile_cfg=None) -> dict:
-    from api.sources import team
+    from api.sources import engines, team   # lazy: avoids an import cycle
     home = Path(home) if home is not None else Path.home()
     if engines_cfg is None or mask is None:
         t = team.load_team()
-        engines_cfg = t["cli_engines"] if engines_cfg is None else engines_cfg
+        engines_cfg = engines.registry(t) if engines_cfg is None else engines_cfg
         mask = t.get("token_monitor", {}).get("mask_account_email", False) if mask is None else mask
     auth = auth_accounts()
     found = discover(engines_cfg, home=home, profiles=profiles, profile_cfg=profile_cfg)

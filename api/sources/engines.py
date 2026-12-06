@@ -1,7 +1,14 @@
 """Installed CLI coding engines as office "agents" (GET /api/engines). Read-only, no shell.
 
-Which engines: the `cli_engines` list of the agents config (api/sources/team.py validates it), so a new
-engine shows up by adding a config entry, without code changes.
+Which engines (registry()): the built-in catalog (api/sources/engine_catalog.py) of known CLI coding agents,
+found by discovery on this host, plus the optional `cli_engines` config (override / pin / hide, validated by
+api/sources/team.py). A known CLI shows up by installing it, an unknown one by adding a pinned config entry.
+
+Discovery: catalog command names looked up with shutil.which() on the PATH dirs + EXTRA_DIRS +
+cli_discovery.extra_dirs only, each dir checked by safe_dir() (world-writable dirs, dirs under a
+world-writable non-sticky ancestor and world-writable binaries are skipped). No shell, no directory
+walk, nothing executed. Cached (DISCOVERY_TTL, invalidated when a discovery dir's mtime changes); the
+public feed only ever reads the cache (registry(refresh=False)).
 
 Per engine:
   installed  `bin` resolves to an executable file: an absolute or ~/ path, else a PATH lookup
@@ -30,9 +37,11 @@ import re
 import select
 import shutil
 import signal
+import stat
 import subprocess
 import threading
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 from api.sources import claude_tool, opencode, team
@@ -70,6 +79,9 @@ _VERSION = re.compile(r"(?<![\w.])v?(\d+\.\d+(?:\.\d+){0,2}(?:-[0-9A-Za-z.]+)?)(
 _vlock = threading.Lock()
 _vcache: dict = {}        # (path, mtime_ns, args) -> (monotonic time, version | None)
 _klocks: dict = {}        # same key -> lock held while that key is being probed
+DISCOVERY_TTL = 600.0     # seconds a discovery result is reused (while no discovery dir changed)
+_dlock = threading.Lock()
+_dcache: dict = {"at": 0.0, "wall": None, "sig": None, "found": None, "skipped": []}
 
 
 # ------------------------------------------------------------------ install + version
@@ -331,6 +343,7 @@ def detect(configs: list[dict], proc_root: Path = Path("/proc"), path_env: str |
         path = paths[i]
         rec = {
             "id": e["id"], "name": e["name"], "kind": "cli_engine", "builtin": e["builtin"],
+            "origin": e.get("origin", "config"),
             "installed": path is not None, "version": None, "status": "offline",
             "detail": f"`{e['bin']}` not found or not executable", "detail_code": "not_installed",
             "process_count": 0, "pids": [],
@@ -347,5 +360,196 @@ def detect(configs: list[dict], proc_root: Path = Path("/proc"), path_env: str |
     return out
 
 
+# ------------------------------------------------------------------ discovery
+def safe_dir(path: str) -> tuple[str | None, str]:
+    """(realpath, "ok") when `path` is a directory fit for discovery, else (None, reason).
+
+    A symlinked dir is judged by its target. Rejected: "relative" (not an absolute path: would depend on
+    the cwd), "missing", "not_dir", "world_writable" (the dir itself is writable by anyone, sticky or not),
+    "insecure_parent" (an ancestor is world-writable without the sticky bit, so anyone could swap the
+    dir). Only os.path.realpath / os.stat; never lists or executes anything."""
+    if not os.path.isabs(path):
+        return None, "relative"
+    real = os.path.realpath(path)
+    try:
+        st = os.stat(real)
+    except OSError:
+        return None, "missing"
+    if not stat.S_ISDIR(st.st_mode):
+        return None, "not_dir"
+    if st.st_mode & stat.S_IWOTH:
+        return None, "world_writable"
+    if not _parents_safe(real):
+        return None, "insecure_parent"
+    return real, "ok"
+
+
+def _parents_safe(real: str) -> bool:
+    """No ancestor of the (already resolved) path is world-writable without the sticky bit."""
+    cur = os.path.dirname(real)
+    while True:
+        try:
+            mode = os.stat(cur).st_mode
+        except OSError:
+            return False
+        if mode & stat.S_IWOTH and not mode & stat.S_ISVTX:
+            return False
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            return True
+        cur = parent
+
+
+def _safe_file(path: str) -> bool:
+    """The resolved binary is a regular file, not world-writable, and its dir passes safe_dir()."""
+    real = os.path.realpath(path)
+    try:
+        st = os.stat(real)
+    except OSError:
+        return False
+    if not stat.S_ISREG(st.st_mode) or st.st_mode & stat.S_IWOTH:
+        return False
+    return safe_dir(os.path.dirname(real))[0] is not None
+
+
+def discovery_dirs(path_env: str | None = None, extra_dirs=()) -> list[str]:
+    """Candidate dirs: search_path() (PATH + EXTRA_DIRS) + cli_discovery.extra_dirs, de-duplicated."""
+    dirs = search_path(path_env).split(os.pathsep) + [os.path.expanduser(d) for d in extra_dirs]
+    return list(dict.fromkeys(d for d in dirs if d))
+
+
+def discover(catalog: list[dict], path_env: str | None = None, extra_dirs=(),
+             hidden=()) -> tuple[dict[str, str], list[dict]]:
+    """({engine id: absolute bin path}, skipped dirs [{"dir", "reason"}]) for the catalog engines found
+    on the safe discovery dirs. Per engine the first candidate of `bins` that shutil.which() resolves to a
+    file passing _safe_file() wins. No shell, no directory listing, never executes anything."""
+    safe, skipped = [], []
+    for d in discovery_dirs(path_env, extra_dirs):
+        real, reason = safe_dir(d)
+        if real is None:
+            skipped.append({"dir": d, "reason": reason})
+        elif real not in safe:
+            safe.append(real)
+    joined = os.pathsep.join(safe)
+    found: dict[str, str] = {}
+    for e in catalog:
+        if e["id"] in hidden or not joined:
+            continue
+        for name in e.get("bins") or ():
+            if not name or "/" in name:
+                continue
+            p = shutil.which(name, path=joined)
+            if p and _safe_file(p):
+                found[e["id"]] = os.path.abspath(p)
+                break
+    return found, skipped
+
+
+def _mtime(d: str) -> int | None:
+    try:
+        return os.stat(d).st_mtime_ns
+    except OSError:
+        return None
+
+
+def _discovered(catalog: list[dict], disc: dict, hidden: set, path_env: str | None,
+                now: float | None = None) -> dict[str, str]:
+    """Cached discover(). Reused while younger than DISCOVERY_TTL and the signature (every discovery dir's
+    mtime, extra_dirs, hidden ids, catalog candidates) is unchanged: installing or removing a CLI changes
+    its dir's mtime, so new installs show up without waiting for the TTL."""
+    now = time.monotonic() if now is None else now
+    dirs = discovery_dirs(path_env, disc.get("extra_dirs") or ())
+    sig = (tuple((d, _mtime(d)) for d in dirs), tuple(disc.get("extra_dirs") or ()), tuple(sorted(hidden)),
+           tuple((e["id"], tuple(e.get("bins") or ())) for e in catalog))
+    with _dlock:
+        c = _dcache
+        if c["found"] is not None and c["sig"] == sig and now - c["at"] < DISCOVERY_TTL:
+            return dict(c["found"])
+        found, skipped = discover(catalog, path_env, disc.get("extra_dirs") or (), hidden)
+        c.update(at=now, wall=time.time(), sig=sig, found=found, skipped=skipped)
+        return dict(found)
+
+
+def clear_discovery_cache() -> None:
+    with _dlock:
+        _dcache.update(at=0.0, wall=None, sig=None, found=None, skipped=[])
+
+
+def _final(e: dict, **upd) -> dict:
+    """Engine config as detect() consumes it (+ origin); internal config flags dropped."""
+    rec = {k: v for k, v in e.items() if k not in ("pinned", "hidden", "bins")}
+    rec.update(upd)
+    return rec
+
+
+def registry(team_cfg: dict | None = None, *, refresh: bool = True, path_env: str | None = None,
+             proc_root: Path = Path("/proc"), catalog=None) -> list[dict]:
+    """Final, validated engine configs (input of detect()), each with origin "config" | "catalog".
+
+      1. `cli_engines` entries (not hidden) in config order: pinned ones always, overrides only when
+         discovery found the CLI (bin = the discovered path);
+      2. discovered catalog engines that config doesn't list, in catalog order;
+      3. builtin used once across the list (a later duplicate becomes a generic engine);
+      4. more than team.ENGINE_MAX: config entries are kept first, then discovered engines with a live
+         process (one /proc pass, only when over the cap), then the rest in catalog order; the kept ones
+         stay in list order.
+    refresh=False (public feed): never scans or stats anything for discovery; the last cached discovery
+    result is used whatever its age, and without one only pinned config entries are returned.
+    cli_discovery.enabled=false: config entries only (overrides resolve their first catalog command on PATH,
+    like a pinned bare command)."""
+    t = team_cfg if team_cfg is not None else team.load_team()
+    conf = t.get("cli_engines") or []
+    disc = t.get("cli_discovery") or {"enabled": True, "extra_dirs": []}
+    hidden = {e["id"] for e in conf if e.get("hidden")}
+    visible = [e for e in conf if not e.get("hidden")]
+    if not disc.get("enabled", True):
+        return [_final(e, origin="config") for e in visible]
+    cat = team.catalog_engines(catalog)
+    if refresh:
+        found = _discovered(cat, disc, hidden, path_env)
+    else:
+        with _dlock:
+            found = dict(_dcache["found"] or {})
+    out = []
+    for e in visible:
+        if e.get("pinned", True):
+            out.append(_final(e, origin="config"))
+        elif e["id"] in found:
+            out.append(_final(e, origin="config", bin=found[e["id"]]))
+    conf_ids = {e["id"] for e in conf}
+    out += [_final(c, bin=found[c["id"]]) for c in cat if c["id"] in found and c["id"] not in conf_ids]
+    used: set = set()
+    for e in out:
+        if e.get("builtin"):
+            if e["builtin"] in used:
+                e["builtin"] = None
+            else:
+                used.add(e["builtin"])
+    if len(out) > team.ENGINE_MAX:
+        procs = read_procs(proc_root) or []
+        rp: dict = {}
+        cfg_part = [i for i, e in enumerate(out) if e["origin"] == "config"]
+        disc_part = [i for i, e in enumerate(out) if e["origin"] != "config"]
+        live = [i for i in disc_part if _scan(out[i], procs, out[i]["bin"], rp)[0] == "working"]
+        rest = [i for i in disc_part if i not in live]
+        keep = set((cfg_part + live + rest)[:team.ENGINE_MAX])
+        out = [e for i, e in enumerate(out) if i in keep]
+    return out
+
+
+def discovery_info() -> dict:
+    """Discovery state for the authenticated GET /api/engines (bin paths are exposed there anyway)."""
+    enabled = (team.load_team().get("cli_discovery") or {}).get("enabled", True)
+    with _dlock:
+        c = dict(_dcache)
+    at = c["wall"]
+    return {
+        "enabled": bool(enabled),
+        "cached_at": datetime.fromtimestamp(at, timezone.utc).replace(microsecond=0).isoformat() if at else None,
+        "found": sorted(c["found"] or {}),
+        "skipped": [dict(s) for s in c["skipped"]],
+    }
+
+
 def engines() -> list[dict]:
-    return detect(team.load_team()["cli_engines"])
+    return detect(registry())
