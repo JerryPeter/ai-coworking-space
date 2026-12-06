@@ -87,8 +87,9 @@ def build_public_office(settings: dict | None = None) -> dict:
             agents.append(_agent("openclaw", n, label, label, "OpenClaw", color, desk, None, None, st))
     claude = claude_tool.scan_claude_tool()["state"]
     opc = opencode.scan_opencode()["state"]
-    # Cached discovery only (refresh=False: no PATH scan from the public request path) and no version
-    # probe (probe=False): building this feed never runs an engine.
+    # Cached discovery; on a cold or expired cache this request may run the stat-only discovery scan
+    # (shutil.which + stat, single-flight under engines._dlock). No version probe (probe=False): building
+    # this feed never runs an engine, and only the ENGINE_KEYS fields below leave (no path, no version).
     detected = engines.detect(engines.registry(roster, refresh=False), probe=False)
     pub_engines = [{
         "id": public_id("engine", e["id"]), "name": e["name"][:40], "builtin": e["builtin"],

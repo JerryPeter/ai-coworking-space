@@ -188,8 +188,12 @@ Security notes:
   symlinked directory is judged by its target.
 - The only command ever run is `<engine> --version` (authenticated `GET /api/engines` only), with no
   shell, an allowlisted environment, a timeout and a capped output.
-- The public `/live` feed never triggers discovery or runs an engine: it reads the last cached result
-  (so engines appear there after the dashboard has loaded the Agents page or Token Monitor once).
+- The public `/live` feed never runs an engine (no `--version` probe) and never sends paths or versions.
+  It uses the cached discovery result; when that cache is cold (e.g. right after a restart) or expired,
+  the public request may run the same stat-only discovery itself, single-flight (concurrent requests
+  share one scan), so engines show up on `/live` without first opening the dashboard.
+- Account limits (Token Monitor) only cover engines that are detected or pinned, through the same
+  registry as the Agents page; hidden engines never appear there.
 - The catalog only names commands; it never stores paths. Engine config files and credentials are never read.
 
 ## Public 3D office page (`/live`)

@@ -287,49 +287,116 @@ with patch.object(engines, "EXTRA_DIRS", ()):
     check("discovery_info: shape", (info["enabled"], info["found"], isinstance(info["cached_at"], str)),
           (True, ["codex"], True))
 
-    engines._dcache["at"] -= 10 * engines.DISCOVERY_TTL       # refresh=False ignores the TTL
-    real_stat = os.stat
-    counts = {"stat": 0}
-
-    def counting_stat(*a, **k):
-        counts["stat"] += 1
-        return real_stat(*a, **k)
-
+    t2 = cfg([{"id": "mine", "bin": "mine"}])
+    engines.registry(t2, path_env=str(C1))                    # warm the cache for this signature
     with patch.object(engines.shutil, "which", side_effect=AssertionError("which")) as wh, \
-            patch.object(engines.os, "stat", counting_stat), \
             patch.object(engines, "discover", side_effect=AssertionError("discover")) as dc:
-        r = engines.registry(cfg([{"id": "mine", "bin": "mine"}]), refresh=False, path_env=str(C1))
-    check("refresh=False: no which/stat/discover, cached result used",
-          (wh.call_count, counts["stat"], dc.call_count, ids(r)), (0, 0, 0, ["mine", "codex"]))
+        r = engines.registry(t2, refresh=False, path_env=str(C1))
+    check("refresh=False, fresh cache: no which/discover, cached result used",
+          (wh.call_count, dc.call_count, ids(r)), (0, 0, ["mine", "codex", "gemini"]))
+    engines._dcache["at"] -= engines.DISCOVERY_TTL + 1        # refresh=False honours the TTL too
+    with patch.object(engines, "discover", wraps=engines.discover) as dc:
+        engines.registry(t2, refresh=False, path_env=str(C1))
+    check("refresh=False, expired cache: one stat-only rediscovery", dc.call_count, 1)
     engines.clear_discovery_cache()
-    with patch.object(engines.shutil, "which", side_effect=AssertionError("which")) as wh:
-        r = engines.registry(cfg([{"id": "mine", "bin": "mine"}, {"id": "codex", "name": "X"}]), refresh=False,
-                             path_env=str(C1))
-    check("refresh=False, empty cache: pinned config entries only", (wh.call_count, ids(r)), (0, ["mine"]))
     check("discovery_info: empty cache", (engines.discovery_info()["cached_at"], engines.discovery_info()["found"]),
           (None, []))
+    r = engines.registry(cfg([{"id": "mine", "bin": "mine"}, {"id": "codex", "name": "X"}]), refresh=False,
+                         path_env=str(C1))
+    check("refresh=False, empty cache: discovery fills it (override + discovered shown)",
+          [(x["id"], x["name"]) for x in r], [("mine", "mine"), ("codex", "X"), ("gemini", "Gemini CLI")])
 
-# ---------------------------------------------------------------- public feed never triggers discovery
+# ---------------------------------------------------------------- public feed: stat-only discovery, never a probe
+import threading  # noqa: E402
+from contextlib import ExitStack  # noqa: E402
+
 from api.sources import public_office as po  # noqa: E402
 
 roster = {"locale": "en", "agents": [], "fallbackPalette": PAL, "public_office": {"enabled": True},
           **cfg([{"id": "mine", "bin": "mine"}])}
+
+
+def public_env(stack: ExitStack) -> dict:
+    """Hermetic public-feed context: PATH = C1 only, no EXTRA_DIRS, scanners stubbed, and every way of
+    running an engine (subprocess.Popen, run_version, version_of) counted and made to fail."""
+    stack.enter_context(patch.dict(os.environ, {"PATH": str(C1)}))
+    stack.enter_context(patch.object(engines, "EXTRA_DIRS", ()))
+    stack.enter_context(patch.object(po.team, "load_team", return_value=roster))
+    stack.enter_context(patch.object(po, "office_state", return_value={"agents": []}))
+    stack.enter_context(patch.object(po.claude_tool, "scan_claude_tool", return_value={"state": "idle"}))
+    stack.enter_context(patch.object(po.opencode, "scan_opencode", return_value={"state": "idle"}))
+    return {
+        "popen": stack.enter_context(patch.object(engines.subprocess, "Popen", side_effect=AssertionError("Popen"))),
+        "run_version": stack.enter_context(patch.object(engines, "run_version", side_effect=AssertionError("rv"))),
+        "version_of": stack.enter_context(patch.object(engines, "version_of", side_effect=AssertionError("vo"))),
+    }
+
+
+def run_calls(m: dict) -> tuple:
+    return m["popen"].call_count, m["run_version"].call_count, m["version_of"].call_count
+
+
+# warm cache (authenticated path ran first): the public feed reuses it, no new scan
 engines.clear_discovery_cache()
-with patch.object(engines, "EXTRA_DIRS", ()):
-    engines.registry(roster, path_env=str(C1))            # authenticated path warmed the cache
-with patch.object(po.team, "load_team", return_value=roster), \
-        patch.object(po, "office_state", return_value={"agents": []}), \
-        patch.object(po.claude_tool, "scan_claude_tool", return_value={"state": "idle"}), \
-        patch.object(po.opencode, "scan_opencode", return_value={"state": "idle"}), \
-        patch.object(engines, "discover", side_effect=AssertionError("discover")) as dc, \
-        patch.object(engines, "_discovered", side_effect=AssertionError("_discovered")) as dd, \
-        patch.object(engines, "version_of", side_effect=AssertionError("version_of")) as vo:
+with ExitStack() as st:
+    m = public_env(st)
+    engines.registry(roster)
+    dc = st.enter_context(patch.object(engines, "discover", side_effect=AssertionError("discover")))
     data = po.build_public_office()
-check("public: no discovery, no probe", (dc.call_count, dd.call_count, vo.call_count), (0, 0, 0))
-check("public: engines from pinned config + cached discovery", [e["name"] for e in data["engines"]],
+check("public, warm cache: no new discovery, nothing run", (dc.call_count, run_calls(m)), (0, (0, 0, 0)))
+check("public, warm cache: pinned config + cached discovery", [e["name"] for e in data["engines"]],
       ["mine", "Codex CLI", "Gemini CLI"])
-check("public: engine keys unchanged (no path, no version, no origin)",
-      {k for e in data["engines"] for k in e}, set(po.ENGINE_KEYS))
+
+# (a) cold start: empty cache (as after a restart) -> the public request discovers, stat-only
+engines.clear_discovery_cache()
+with ExitStack() as st:
+    m = public_env(st)
+    dc = st.enter_context(patch.object(engines, "discover", wraps=engines.discover))
+    data = po.build_public_office()
+check("public, cold cache: one stat-only discovery", dc.call_count, 1)
+check("public, cold cache: 0 subprocess.Popen / run_version / version_of calls", run_calls(m), (0, 0, 0))
+check("public, cold cache: detected engines shown (not just pinned)", [e["name"] for e in data["engines"]],
+      ["mine", "Codex CLI", "Gemini CLI"])
+check("public, cold cache: engine keys = ENGINE_KEYS (no version, bin_path, path, origin)",
+      ({k for e in data["engines"] for k in e}, set(po.ENGINE_KEYS) & {"version", "bin_path", "bin", "path", "origin"}),
+      (set(po.ENGINE_KEYS), set()))
+check("public, cold cache: no host path anywhere in the payload", str(C1) in repr(data), False)
+
+# (b) 20 concurrent public requests on an empty cache -> exactly one real discover()
+engines.clear_discovery_cache()
+N = 20
+barrier = threading.Barrier(N)
+real_discover = engines.discover
+results: list = []
+errors: list = []
+
+
+def slow_discover(*a, **k):
+    time.sleep(0.05)                     # widen the race window: the others arrive while the scan runs
+    return real_discover(*a, **k)
+
+
+def public_request():
+    try:
+        barrier.wait()
+        results.append([e["name"] for e in po.build_public_office()["engines"]])
+    except Exception as exc:  # noqa: BLE001
+        errors.append(repr(exc))
+
+
+with ExitStack() as st:
+    m = public_env(st)
+    dc = st.enter_context(patch.object(engines, "discover", side_effect=slow_discover))
+    threads = [threading.Thread(target=public_request) for _ in range(N)]
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join(30)
+check("public, 20 concurrent cold requests: no errors, all answered", (errors, len(results)), ([], N))
+check("public, 20 concurrent cold requests: exactly 1 discover() call", dc.call_count, 1)
+check("public, 20 concurrent cold requests: same engines for all",
+      all(r == ["mine", "Codex CLI", "Gemini CLI"] for r in results), True)
+check("public, 20 concurrent cold requests: 0 subprocess / probe calls", run_calls(m), (0, 0, 0))
 
 # ---------------------------------------------------------------- endpoint
 from api.routers import team as team_router  # noqa: E402

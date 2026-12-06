@@ -743,9 +743,10 @@ interface PublicOffice {
   `unknown`. OpenClaw: running → `working`, gateway up → `idle`, else `offline`. Tool `unknown` → `offline`.
 - **Never included:** task titles/ids, reasons, sessions, memory, models, token usage, cron, paths, pids,
   command lines, activity timestamps, engine versions.
-- **Engines:** pinned `cli_engines` entries plus the engines of the **last cached** discovery (§12a).
-  Building this feed never triggers discovery (no PATH lookup) and never runs an engine; before the first
-  authenticated discovery (Agents page, Token Monitor) only pinned entries appear.
+- **Engines:** pinned `cli_engines` entries plus the engines of the cached discovery (§12a). When that
+  cache is cold or expired, building this feed may run the stat-only discovery itself (PATH lookup + stat,
+  single-flight across concurrent requests); it never runs an engine (no version probe) and never sends
+  paths or versions.
 - **Caching / limits:** computed at most once per 5 s server-side; `Cache-Control: public, max-age=5`.
   60 requests per 60 s per client IP → **429** with `Retry-After`. Behind a reverse proxy on the same
   host the client IP is taken from `X-Real-IP` (then `X-Forwarded-For`) only when the peer is loopback.

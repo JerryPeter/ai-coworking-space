@@ -7,8 +7,9 @@ api/sources/team.py). A known CLI shows up by installing it, an unknown one by a
 Discovery: catalog command names looked up with shutil.which() on the PATH dirs + EXTRA_DIRS +
 cli_discovery.extra_dirs only, each dir checked by safe_dir() (world-writable dirs, dirs under a
 world-writable non-sticky ancestor and world-writable binaries are skipped). No shell, no directory
-walk, nothing executed. Cached (DISCOVERY_TTL, invalidated when a discovery dir's mtime changes); the
-public feed only ever reads the cache (registry(refresh=False)).
+walk, nothing executed. Cached (DISCOVERY_TTL, invalidated when a discovery dir's mtime changes) and
+single-flight (_dlock); the public feed (registry(refresh=False)) may refill a cold or expired cache with
+this same stat-only scan, but never probes a version and never exposes paths.
 
 Per engine:
   installed  `bin` resolves to an executable file: an absolute or ~/ path, else a PATH lookup
@@ -456,7 +457,9 @@ def _discovered(catalog: list[dict], disc: dict, hidden: set, path_env: str | No
                 now: float | None = None) -> dict[str, str]:
     """Cached discover(). Reused while younger than DISCOVERY_TTL and the signature (every discovery dir's
     mtime, extra_dirs, hidden ids, catalog candidates) is unchanged: installing or removing a CLI changes
-    its dir's mtime, so new installs show up without waiting for the TTL."""
+    its dir's mtime, so new installs show up without waiting for the TTL. The check and the scan both run
+    under _dlock: N concurrent callers on a cold cache (e.g. public /live requests after a restart) trigger
+    exactly one discover(), the others wait and reuse its result."""
     now = time.monotonic() if now is None else now
     dirs = discovery_dirs(path_env, disc.get("extra_dirs") or ())
     sig = (tuple((d, _mtime(d)) for d in dirs), tuple(disc.get("extra_dirs") or ()), tuple(sorted(hidden)),
@@ -493,8 +496,12 @@ def registry(team_cfg: dict | None = None, *, refresh: bool = True, path_env: st
       4. more than team.ENGINE_MAX: config entries are kept first, then discovered engines with a live
          process (one /proc pass, only when over the cap), then the rest in catalog order; the kept ones
          stay in list order.
-    refresh=False (public feed): never scans or stats anything for discovery; the last cached discovery
-    result is used whatever its age, and without one only pinned config entries are returned.
+    Discovered engines always come from _discovered(): the cached result while it is fresh (DISCOVERY_TTL,
+    signature unchanged), else one new stat-only discover() (shutil.which + stat/realpath, never runs
+    anything), single-flight under _dlock so concurrent callers share one scan. refresh=False (public feed)
+    takes the same path, so a cold cache after a restart is filled by the first public request instead of
+    showing pinned entries only; it is kept as a parameter for call-site compatibility. Callers on the
+    public path must still use detect(..., probe=False) (no version probe) and expose no paths.
     cli_discovery.enabled=false: config entries only (overrides resolve their first catalog command on PATH,
     like a pinned bare command)."""
     t = team_cfg if team_cfg is not None else team.load_team()
@@ -505,11 +512,7 @@ def registry(team_cfg: dict | None = None, *, refresh: bool = True, path_env: st
     if not disc.get("enabled", True):
         return [_final(e, origin="config") for e in visible]
     cat = team.catalog_engines(catalog)
-    if refresh:
-        found = _discovered(cat, disc, hidden, path_env)
-    else:
-        with _dlock:
-            found = dict(_dcache["found"] or {})
+    found = _discovered(cat, disc, hidden, path_env)     # stat-only, cached, single-flight (any `refresh`)
     out = []
     for e in visible:
         if e.get("pinned", True):

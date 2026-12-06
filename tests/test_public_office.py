@@ -7,6 +7,7 @@ Run: .venv/bin/python tests/test_public_office.py   (no .env needed: tests/_dumm
 """
 import asyncio
 import json
+import os
 import sys
 import tempfile
 import time
@@ -129,19 +130,27 @@ with tempfile.TemporaryDirectory() as d:
     # 2. enabled: 200 WITHOUT Authorization, exact allowlist
     write_cfg({"enabled": True, "openclaw": True, "frame_ancestors": ["https://www.example.com", "http://bad.example.com",
                                                                      "*", "https://x.example.com; script-src *"]})
-    # Engines come from the discovery cache only: cold cache -> none (the public feed never scans PATH).
-    engines.clear_discovery_cache()
-    check("enabled: cold discovery cache -> no engines", len(json.loads(call("GET", "/api/public/office")[2])["engines"]), 0)
+    # Engines come from the cached stat-only discovery; a cold cache (as after a restart) is filled by the
+    # public request itself (never a version probe). PATH is pinned to temp dirs so host CLIs don't count.
     stub = tmp / "stubbin"
     stub.mkdir()
     for n in ("claude", "opencode", "agy", "commandcode"):
         (stub / n).write_text("#!/bin/sh\nexit 0\n")
         (stub / n).chmod(0o755)
-    with patch.object(engines, "EXTRA_DIRS", ()):
-        engines.registry(path_env=str(stub))   # authenticated path warms the discovery cache
+    empty = tmp / "emptybin"
+    empty.mkdir()
+
+    def on_path(d):
+        return patch.dict(os.environ, {"PATH": str(d)})
+
+    engines.clear_discovery_cache()
+    with patch.object(engines, "EXTRA_DIRS", ()), on_path(empty):
+        check("enabled: no CLI on PATH -> no engines", len(json.loads(call("GET", "/api/public/office")[2])["engines"]), 0)
+    engines.clear_discovery_cache()            # cold cache, no authenticated request before
     po.clear_cache()
     router.reset_rate_limit()
-    st, hd, body = call("GET", "/api/public/office")
+    with patch.object(engines, "EXTRA_DIRS", ()), on_path(stub):
+        st, hd, body = call("GET", "/api/public/office")
     check("enabled: 200 without Authorization", st, 200)
     data = json.loads(body)
     check("enabled: top-level keys exactly", set(data), set(po.TOP_KEYS))
@@ -168,7 +177,7 @@ with tempfile.TemporaryDirectory() as d:
     check("enabled: no sensitive strings / profile names in body", leaks, [])
     check("enabled: every engine has exactly the allowlisted keys",
           [sorted(e) for e in data["engines"]], [sorted(po.ENGINE_KEYS)] * len(data["engines"]))
-    check("enabled: engines from the discovery cache (4 stub CLIs)", len(data["engines"]), 4)
+    check("enabled: cold cache -> engines discovered by the public request (4 stub CLIs)", len(data["engines"]), 4)
     check("enabled: engine ids opaque", all(e["id"].startswith("a-") for e in data["engines"]), True)
     check("enabled: engine values carry no path or pid",
           [v for e in data["engines"] for v in e.values() if isinstance(v, str) and ("/" in v or "pid" in v)], [])
@@ -178,7 +187,8 @@ with tempfile.TemporaryDirectory() as d:
     # R-5: building the public feed never runs an engine (no probe in the request path, no background warm-up)
     probes: list = []
     rec = lambda *a, **k: probes.append(a) or "9.9.9"  # noqa: E731
-    with patch.object(engines, "version_of", rec), patch.object(engines, "run_version", rec):
+    with patch.object(engines, "version_of", rec), patch.object(engines, "run_version", rec), \
+            patch.object(engines, "EXTRA_DIRS", ()), on_path(stub):
         po.clear_cache()
         call("GET", "/api/public/office")
         time.sleep(0.3)
